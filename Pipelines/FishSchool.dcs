@@ -1,0 +1,181 @@
+// All distances are local centimeters. The FishMesh's nose points along +X and its back along +Z.
+// The fixed 16 x 10 x 4 neighborhood grid uses 200 cm cells in a 3200 x 2000 x 800 cm tank.
+pipeline FishSchool {
+    param Count : uint = 384;
+    param Seed : uint = 17;
+    param DeltaTime : float = 0.016;
+    param CruiseSpeed : float = 115;
+    param MaxSpeed : float = 178;
+    param MaxAcceleration : float = 195;
+    param VisionRadius : float = 190;
+    param SeparationRadius : float = 74;
+    param Separation : float = 2.3;
+    param Alignment : float = 1.65;
+    param Cohesion : float = 0.60;
+    param BoundaryStrength : float = 330;
+    param Wander : float = 15;
+
+    record FishState { float4 Position; float4 Velocity; }
+    state Fish : buffer<FishState>(capacity=2048);
+    state Instances : buffer<DreamInstance>(capacity=2048);
+    state Live : counter(of=Instances);
+    temp Heads : buffer<uint>(capacity=640);
+    temp Links : buffer<uint>(capacity=2048);
+    temp NextFish : buffer<FishState>(capacity=2048);
+
+    hlslfun Spawn {
+        threads=(64,1,1); write FishOut:buffer<FishState>; param RandomSeed:uint; param Speed:float;
+        hlsl="""
+            uint4 h = (Index+1u)*uint4(11939u,19727u,32749u,41759u) + RandomSeed*747796405u;
+            h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u;
+            float4 r = float4(h >> 8u) / 16777216.0;
+            uint shoal = Index % 3u;
+            float3 center = shoal==0u ? float3(-680,-140,50) : (shoal==1u ? float3(30,330,-45) : float3(650,-270,80));
+            float3 forward = normalize(shoal==0u ? float3(1,0.32,0.05) : (shoal==1u ? float3(-0.86,-0.46,0.08) : float3(-0.35,0.91,-0.04)));
+            float3 side = normalize(cross(float3(0,0,1),forward));
+            float3 up = cross(forward,side);
+            // Uniform volume density within an oriented ellipsoid.
+            float azimuth = 6.2831853*r.x;
+            float z = 2.0*r.y-1.0;
+            float disc = sqrt(max(0.0,1.0-z*z));
+            float radial = pow(r.z,1.0/3.0);
+            float3 offset = radial*(forward*(410*disc*cos(azimuth)) + side*(178*disc*sin(azimuth)) + up*(135*z));
+            float3 heading = normalize(forward + (r.y-0.5)*0.75*side + (r.z-0.5)*0.46*up);
+            FishState fish;
+            fish.Position = float4(center+offset,0.58+0.35*r.w);
+            fish.Velocity = float4(heading*max(0.01,Speed)*(0.82+0.36*r.w),6.2831853*r.x);
+            FishOut[Index]=fish;
+        """;
+    }
+    hlslfun SetCount {
+        threads=(1,1,1); param Requested:uint; write N:counter;
+        hlsl="""N[0]=Requested;""";
+    }
+    hlslfun ClearGrid {
+        threads=(64,1,1); write Buckets:buffer<uint>;
+        hlsl="""Buckets[Index]=0xffffffffu;""";
+    }
+    hlslfun BinFish {
+        threads=(64,1,1); read Previous:buffer<FishState>; readwrite Buckets:buffer<uint>; write NextInCell:buffer<uint>;
+        hlsl="""
+            float3 p=Previous[Index].Position.xyz;
+            int3 cell=clamp(int3(floor((p+float3(1600,1000,400))/200.0)),int3(0,0,0),int3(15,9,3));
+            uint bucket=uint(cell.x+16*(cell.y+10*cell.z));
+            uint previousHead;
+            InterlockedExchange(Buckets[bucket],Index,previousHead);
+            NextInCell[Index]=previousHead;
+        """;
+    }
+    hlslfun Swim {
+        threads=(64,1,1);
+        read Previous:buffer<FishState>; read Buckets:buffer<uint>; read NextInCell:buffer<uint>; write Next:buffer<FishState>;
+        param Dt:float; param Cruise:float; param SpeedLimit:float; param AccelLimit:float;
+        param Sight:float; param PersonalSpace:float; param Separate:float; param Align:float; param Gather:float;
+        param Wall:float; param Meander:float;
+        hlsl="""
+            FishState fish=Previous[Index];
+            float3 p=fish.Position.xyz, v=fish.Velocity.xyz;
+            float speed=length(v);
+            float3 heading=speed>1e-4 ? v/speed : float3(1,0,0);
+            float cruise=clamp(Cruise,0.01,1000.0);
+            const float3 bounds=float3(1600,1000,400);
+            int3 cell=clamp(int3(floor((p+bounds)/200.0)),int3(0,0,0),int3(15,9,3));
+            float sight=clamp(Sight,1.0,200.0);
+            float spacing=clamp(PersonalSpace,0.01,sight);
+            float3 sumOffset=0, sumVelocity=0, avoidance=0;
+            uint neighbors=0, nearCount=0;
+            // Each live fish was inserted once. Every candidate comes from this frame's frozen population.
+            [loop] for(int z=max(0,cell.z-1); z<=min(3,cell.z+1); ++z)
+            [loop] for(int y=max(0,cell.y-1); y<=min(9,cell.y+1); ++y)
+            [loop] for(int x=max(0,cell.x-1); x<=min(15,cell.x+1); ++x) {
+                uint other=Buckets[x+16*(y+10*z)];
+                [loop] while(other<ActiveCount) {
+                    if(other!=Index) {
+                        FishState peer=Previous[other];
+                        float3 delta=peer.Position.xyz-p;
+                        float d2=dot(delta,delta);
+                        if(d2<sight*sight) {
+                            sumOffset+=delta;
+                            sumVelocity+=peer.Velocity.xyz;
+                            ++neighbors;
+                            if(d2<spacing*spacing) {
+                                // An exact overlap has no geometric normal; choose opposite normals for the pair.
+                                float distance=sqrt(d2);
+                                float3 normal=distance>1e-4 ? delta/distance : float3(other>Index ? 1 : -1,0,0);
+                                avoidance-=normal*(1.0-distance/spacing);
+                                ++nearCount;
+                            }
+                        }
+                    }
+                    other=NextInCell[other];
+                }
+            }
+
+            float3 acceleration=heading*((cruise-speed)*0.85);
+            if(neighbors>0) {
+                acceleration+=max(Align,0.0)*(sumVelocity/float(neighbors)-v);
+                acceleration+=max(Gather,0.0)*sumOffset/float(neighbors);
+            }
+            if(nearCount>0) acceleration+=max(Separate,0.0)*cruise*avoidance/float(nearCount);
+            float3 margin=float3(380,310,140);
+            float3 edge=saturate((abs(p)-(bounds-margin))/margin);
+            acceleration-=max(0.0,Wall)*sign(p)*edge*edge;
+            float phase=fish.Velocity.w;
+            acceleration+=max(Meander,0.0)*float3(sin(phase+Index),cos(phase+Index*0.71),0.35*sin(phase+Index*0.37));
+            acceleration*=min(1.0,max(0.0,AccelLimit)/max(length(acceleration),1e-5));
+            float dt=clamp(Dt,0.0,0.1);
+            v+=acceleration*dt;
+            float limit=clamp(SpeedLimit,0.01,1000.0);
+            float magnitude=length(v);
+            v=(magnitude>1e-4 ? v/magnitude : heading)*clamp(magnitude,min(0.45*cruise,limit),limit);
+            float3 nextP=p+v*dt;
+            // The soft steering band turns most fish. Reflect any component crossing a hard tank face.
+            if(abs(nextP.x)>bounds.x) v.x=-sign(nextP.x)*abs(v.x);
+            if(abs(nextP.y)>bounds.y) v.y=-sign(nextP.y)*abs(v.y);
+            if(abs(nextP.z)>bounds.z) v.z=-sign(nextP.z)*abs(v.z);
+            fish.Position.xyz=clamp(nextP,-bounds,bounds);
+            fish.Velocity=float4(v,fmod(phase+dt*(2.0+0.018*length(v)),6.2831853));
+            Next[Index]=fish;
+        """;
+    }
+    hlslfun PublishFish {
+        threads=(64,1,1);
+        read Next:buffer<FishState>; write FishOut:buffer<FishState>; write Rows:buffer<DreamInstance>;
+        hlsl="""
+            FishState fish=Next[Index];
+            FishOut[Index]=fish;
+            float3 forward=normalize(fish.Velocity.xyz);
+            float yaw=atan2(forward.y,forward.x)*0.5;
+            float pitch=asin(clamp(forward.z,-1.0,1.0))*0.5;
+            float sy,cy,sp,cp;
+            sincos(yaw,sy,cy); sincos(pitch,sp,cp);
+            float4 q=float4(sy*sp,-cy*sp,sy*cp,cy*cp);
+            float sr,cr;
+            sincos(0.035*sin(fish.Velocity.w),sr,cr);
+            DreamInstance row;
+            row.Position=float4(fish.Position.xyz,1);
+            row.Rotation=float4(q.x*cr+q.w*sr,q.y*cr+q.z*sr,q.z*cr-q.y*sr,q.w*cr-q.x*sr);
+            row.Scale=float4(fish.Position.www,0);
+            Rows[Index]=row;
+        """;
+    }
+
+    on init {
+        pass SeedPopulation {run=Spawn; over=elements(Fish); FishOut=Fish; RandomSeed=Seed; Speed=CruiseSpeed;}
+    }
+    on changed(Count) {
+        pass Resize {run=SetCount; over=one; Requested=Count; N=Live;}
+    }
+    on tick {
+        pass EmptyBuckets {run=ClearGrid; over=elements(Heads); Buckets=Heads;}
+        pass LinkNeighbors {run=BinFish; over=elements(Live); Previous=Fish; Buckets=Heads; NextInCell=Links;}
+        pass Schooling {
+            run=Swim; over=elements(Live); Previous=Fish; Buckets=Heads; NextInCell=Links; Next=NextFish;
+            Dt=DeltaTime; Cruise=CruiseSpeed; SpeedLimit=MaxSpeed; AccelLimit=MaxAcceleration;
+            Sight=VisionRadius; PersonalSpace=SeparationRadius; Separate=Separation; Align=Alignment; Gather=Cohesion;
+            Wall=BoundaryStrength; Meander=Wander;
+        }
+        pass Display {run=PublishFish; over=elements(Live); Next=NextFish; FishOut=Fish; Rows=Instances;}
+    }
+    output School=instances(FishMesh,Instances,Live);
+}
