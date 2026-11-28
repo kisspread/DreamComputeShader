@@ -1,0 +1,94 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "DreamPipelineLanguage.h"
+#include "RenderGraphResources.h"
+#include "RHIResources.h"
+
+class UTextureRenderTarget2D;
+struct FDreamCompiledGraph;
+
+struct FDreamPipelineUpload
+{
+    FName Name;
+    int32 FirstElement = 0;
+    TArray<uint8> Bytes;
+};
+
+// CPU event snapshot. Count may be smaller than AvailableCount when the DSL output sets a tighter limit.
+// Bytes contains Count tightly packed records. A failed transfer carries a nonempty Error.
+struct FDreamPipelineEvents
+{
+    FName Name;
+    int32 Count = 0;
+    int32 Stride = 0;
+    uint32 AvailableCount = 0;
+    TArray<uint8> Bytes;
+    FString Error;
+};
+
+using FDreamPipelineEventCallback = TFunction<void(FDreamPipelineEvents&&)>;
+
+// Spans contain (absolute first element, element count). Rects are half-open.
+struct FDreamPipelineInvocation
+{
+    FName Trigger;
+    TSet<FName> Changed;
+    TMap<FName, FIntPoint> Spans;
+    TMap<FName, FIntRect> Rects;
+    // Optional backing-grid extent for rect domains that operate only on flat buffers.
+    TMap<FName, FIntPoint> RectGridSizes;
+    TMap<FName, double> Scalars;
+    TMap<FName, UTextureRenderTarget2D*> ExternalTextures;
+    TArray<FDreamPipelineUpload> Uploads;
+    TMap<FName, FDreamPipelineEventCallback> Events;
+};
+
+struct FDreamGraphStorage;
+struct FDreamGraphEventQueue;
+
+class DREAMCOMPUTESHADER_API FDreamPipelineRenderState
+{
+  public:
+    FDreamPipelineRenderState();
+    ~FDreamPipelineRenderState();
+    TRefCountPtr<FRDGPooledBuffer> FindPooled_RenderThread(FName Name) const;
+    FBufferRHIRef FindBuffer_RenderThread(FName Name) const;
+    FShaderResourceViewRHIRef FindSRV_RenderThread(FName Name) const;
+    uint32 GetCapacity_RenderThread(FName Name) const;
+
+  private:
+    TUniquePtr<FDreamGraphStorage> Storage;
+    friend class FDreamPipelineGPU;
+};
+
+// All instance methods are game-thread calls. Queued submissions retain their program.
+class DREAMCOMPUTESHADER_API FDreamPipelineGPU
+{
+  public:
+    FDreamPipelineGPU();
+    bool LoadFile(const FString& File, FString& Error, bool bResetIncompatibleState = false);
+    bool LoadPlan(const FDreamPipelinePlan& InPlan, FString& Error, bool bResetIncompatibleState = false);
+    bool Execute(const FDreamPipelineInvocation& Invocation, FString& Error);
+    bool ExecuteBatch(TArray<FDreamPipelineInvocation> Invocations, FString& Error);
+    const FDreamPipelinePlan* GetPlan() const;
+    FString DumpLastSubmission() const;
+    TSharedPtr<FDreamPipelineRenderState, ESPMode::ThreadSafe> GetRenderState() const
+    {
+        return State;
+    }
+
+    // Explicit inspection fence. The interactive execution path leaves its streams on GPU.
+    bool SnapshotSync(FName Resource, TArray<uint8>& OutBytes, FString& Error) const;
+
+  private:
+    TSharedPtr<const FDreamCompiledGraph, ESPMode::ThreadSafe> Program;
+    TSharedPtr<FDreamPipelineRenderState, ESPMode::ThreadSafe> State;
+    TSharedPtr<FDreamGraphEventQueue, ESPMode::ThreadSafe> EventQueue;
+    struct FSubmittedPass
+    {
+        FName Pass, Trigger, Counter;
+        FIntVector Origin, Extent, Groups;
+    };
+    TArray<FSubmittedPass> LastSubmitted;
+};

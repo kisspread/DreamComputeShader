@@ -1,0 +1,31 @@
+pipeline Ground {
+    state Surface:texture2d<float4>(size=external);
+    param CenterX:float=0; param CenterY:float=0; param Radius:float=1;
+    param Strength:float=1; param Mode:uint=0; param TargetHeight:float=0;
+    hlslfun Road {
+        threads=(8,8,1); readwrite Field:texture2d<float4>;
+        param X:float; param Y:float; param R:float; param Amount:float; param Tool:uint;
+        hlsl="""
+            float w=1.0-smoothstep(0.0,R,distance(float2(Cell),float2(X,Y)));
+            float4 s=Field[Cell];
+            if(Tool <= 1) s.y=lerp(s.y,Tool==0 ? 1.0 : 0.0,saturate(w*Amount));
+            Field[Cell]=s;
+        """;
+    }
+    hlslfun Shape {
+        threads=(8,8,1); readwrite Field:texture2d<float4>;
+        param X:float; param Y:float; param R:float; param Amount:float; param Target:float; param Tool:uint;
+        hlsl="""
+            float w=1.0-smoothstep(0.0,R,distance(float2(Cell),float2(X,Y)));
+            float4 s=Field[Cell];
+            if(Tool==2) s.x+=w*Amount;
+            if(Tool==3) s.x-=w*Amount;
+            if(Tool==4) s.x=lerp(s.x,Target,saturate(w*Amount));
+            Field[Cell]=s;
+        """;
+    }
+    on stroke {
+        pass RoadWeight {run=Road;over=rect(BrushRect);Field=Surface;X=CenterX;Y=CenterY;R=Radius;Amount=Strength;Tool=Mode;}
+        pass GroundHeight {run=Shape;over=rect(BrushRect);Field=Surface;X=CenterX;Y=CenterY;R=Radius;Amount=Strength;Target=TargetHeight;Tool=Mode;}
+    }
+}

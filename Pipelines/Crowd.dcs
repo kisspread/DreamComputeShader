@@ -1,0 +1,62 @@
+pipeline Crowd {
+    param DeltaTime:float=0.016;
+    param Speed:float=0.6;
+    param Count:uint=256;
+    state Agents:buffer<float4>(capacity=16384);
+    state Instances:buffer<DreamInstance>(capacity=16384);
+    state Live:counter(of=Instances);
+    temp NextState:buffer<float4>(capacity=16384);
+    record LapEvent { uint AgentID; float Angle; }
+    state LapRecords:buffer<LapEvent>(capacity=128);
+    state LapCount:counter(of=LapRecords);
+    hlslfun Spawn {
+        write AgentsOut:buffer<float4>;
+        source=file("SeedCrowd.hlsl"); entry=SeedAgents;
+    }
+    hlslfun SetCount {
+        threads=(1,1,1); param Requested:uint; write N:counter;
+        hlsl="""N[0]=Requested;""";
+    }
+    hlslfun Integrate {
+        threads=(64,1,1); read Previous:buffer<float4>; write Next:buffer<float4>; param Dt:float; param Rate:float;
+        write Queue:buffer<LapEvent>; readwrite Cursor:counter;
+        hlsl="""
+            float4 a=Previous[Index];
+            float previousLap=floor(a.x/6.2831853);
+            a.x+=Dt*Rate*(1.0+0.1*sin(a.z));
+            Next[Index]=a;
+            if (floor(a.x/6.2831853)!=previousLap) {
+                uint slot, capacity, stride;
+                InterlockedAdd(Cursor[0],1u,slot);
+                Queue.GetDimensions(capacity,stride);
+                if (slot<capacity) {
+                    LapEvent e; e.AgentID=Index; e.Angle=a.x; Queue[slot]=e;
+                }
+            }
+        """;
+    }
+    hlslfun ClearEvents {
+        threads=(1,1,1); write Cursor:counter;
+        hlsl="""Cursor[0]=0;""";
+    }
+    hlslfun Publish {
+        threads=(64,1,1); read Next:buffer<float4>; write StateOut:buffer<float4>; write Rows:buffer<DreamInstance>;
+        hlsl="""
+            float4 a=Next[Index]; StateOut[Index]=a;
+            DreamInstance instance;
+            instance.Position=float4(cos(a.x)*a.y,sin(a.x)*a.y,30.0+12.0*sin(a.x*3.0+a.z),1);
+            float h=(a.x+1.5707963)*0.5;
+            instance.Rotation=float4(0,0,sin(h),cos(h)); instance.Scale=float4(0.44,0.20,0.35,0);
+            Rows[Index]=instance;
+        """;
+    }
+    on init { pass Seed { run=Spawn; over=elements(Agents); AgentsOut=Agents; } }
+    on changed(Count) { pass Resize { run=SetCount; over=one; Requested=Count; N=Live; } }
+    on tick {
+        pass ResetLapQueue { run=ClearEvents; over=one; Cursor=LapCount; }
+        pass Simulate { run=Integrate; over=elements(Live); Previous=Agents; Next=NextState; Dt=DeltaTime; Rate=Speed; Queue=LapRecords; Cursor=LapCount; }
+        pass DrawAgents { run=Publish; over=elements(Live); Next=NextState; StateOut=Agents; Rows=Instances; }
+    }
+    output Movers=instances(AgentMesh,Instances,Live);
+    output Laps=events(LapRecords,LapCount,limit=16);
+}

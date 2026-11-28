@@ -1,0 +1,94 @@
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ComputeShaderUtils.ush"
+#include "/Engine/Private/GPUScene/GPUSceneWriter.ush"
+
+// Shared public Instance ABI: component-local translation and active flag, unit quaternion xyzw, xyz scale.
+struct DreamInstanceRow { float4 Position; float4 Rotation; float4 Scale; };
+StructuredBuffer<DreamInstanceRow> Instances;
+StructuredBuffer<uint> LiveCount;
+RWStructuredBuffer<uint> PriorCount;
+RWStructuredBuffer<uint> WriteRanges;
+RWBuffer<uint> GroupArgs;
+StructuredBuffer<uint> Ranges;
+uint Capacity;
+uint MaxSourceRows;
+uint DirtyStart;
+uint DirtyStop;
+uint InitializeAllSlots;
+uint DreamPrimitiveId;
+uint PayloadFlags;
+
+// The producer may change its active length on the GPU. Visit those slots as well as the submitted dirty interval.
+[numthreads(1, 1, 1)]
+void PrepareWrite(uint3 Id : SV_DispatchThreadID)
+{
+    uint live = min(LiveCount[0], MaxSourceRows);
+    uint prior = min(PriorCount[0], Capacity);
+    // On a fresh scene allocation establish visibility for every reserved slot once.
+    // On subsequent updates a full producer notification only touches live data.
+    uint first = InitializeAllSlots != 0u ? 0u : min(DirtyStart, live);
+    uint stop = InitializeAllSlots != 0u ? Capacity : min(DirtyStop, live);
+    uint countStart = min(live, prior);
+    uint countStop = max(live, prior);
+    // Full coverage of the count delta makes the second interval redundant.
+    if (first <= countStart && stop >= countStop) countStop = countStart;
+    uint work = (stop - first) + (countStop - countStart);
+    WriteRanges[0] = first;
+    WriteRanges[1] = stop;
+    WriteRanges[2] = countStart;
+    WriteRanges[3] = countStop;
+    WriteRanges[4] = live;
+    PriorCount[0] = live;
+    PriorCount[1] = first;
+    PriorCount[2] = stop;
+    PriorCount[3] = countStart;
+    PriorCount[4] = countStop;
+    PriorCount[5] += 1;
+    uint3 groups = GetGroupCountWrapped((work + 63u) / 64u, uint2(65535u, 65535u));
+    GroupArgs[0] = groups.x; GroupArgs[1] = groups.y; GroupArgs[2] = groups.z;
+}
+
+float3 RotateAxis(float3 axis, float4 q)
+{
+    float3 twice = 2.0f * cross(q.xyz, axis);
+    return axis + q.w * twice + cross(q.xyz, twice);
+}
+
+[numthreads(64, 1, 1)]
+void WriteScene(uint3 Group : SV_GroupID, uint Local : SV_GroupIndex)
+{
+    uint k = GetUnWrappedDispatchThreadId(Group, Local, 64u);
+    uint first = Ranges[0], stop = Ranges[1], explicitWork = stop-first;
+    uint slot;
+    if (k < explicitWork)
+        slot = first + k;
+    else
+    {
+        slot = Ranges[2] + (k - explicitWork);
+        if (slot >= Ranges[3] || (slot >= first && slot < stop)) return;
+    }
+    FPrimitiveSceneData prim = GetPrimitiveData(DreamPrimitiveId);
+    if (slot >= uint(prim.NumInstanceSceneDataEntries)) return;
+    uint sceneIndex = uint(prim.InstanceSceneDataOffset) + slot;
+    if (slot >= Ranges[4])
+    {
+        WriteInstancePrimitiveIdAndFlags(sceneIndex, DreamPrimitiveId, INSTANCE_SCENE_DATA_FLAG_HIDDEN);
+        return;
+    }
+    DreamInstanceRow row = Instances[slot];
+    if (!(row.Position.w > 0) || any(!isfinite(row.Position.xyz)) ||
+        any(!isfinite(row.Rotation)) || any(!isfinite(row.Scale.xyz)) ||
+        any(abs(row.Scale.xyz) < 1e-8f))
+    {
+        WriteInstancePrimitiveIdAndFlags(sceneIndex, DreamPrimitiveId, INSTANCE_SCENE_DATA_FLAG_HIDDEN);
+        return;
+    }
+    float lenSq = dot(row.Rotation, row.Rotation);
+    float4 q = lenSq > 1e-10f ? row.Rotation * rsqrt(lenSq) : float4(0,0,0,1);
+    float4x4 model = float4x4(
+        float4(RotateAxis(float3(row.Scale.x,0,0),q),0),
+        float4(RotateAxis(float3(0,row.Scale.y,0),q),0),
+        float4(RotateAxis(float3(0,0,row.Scale.z),q),0),
+        float4(row.Position.xyz,1));
+    InitializeInstanceSceneDataLS(sceneIndex, DreamPrimitiveId, slot, PayloadFlags, 0, 0, model);
+}

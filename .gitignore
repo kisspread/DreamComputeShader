@@ -1,0 +1,13 @@
+/Binaries/
+/Intermediate/
+/Saved/
+/DerivedDataCache/
+/.vs/
+.agents/
+.claude/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.sln
+*.suo
+*.VC.db

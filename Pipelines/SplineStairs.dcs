@@ -1,0 +1,147 @@
+pipeline SplineStairs {
+
+    input Samples : buffer<float4>(capacity=2048);
+    input Tangents : buffer<float4>(capacity=2048);
+    input EndpointSides : buffer<float4>(capacity=2048);
+    param Spacing : float = 65;
+    param StairGrade : float = 0.22;
+    param Width : float = 140;
+    param LampEvery : uint = 5;
+    param DirtyFirst : uint = 0;
+    param DirtyEnd : uint = 0;
+    param SampleLimit : uint = 2048;
+    param TouchedLimit : uint = 2048;
+    state Kinds : buffer<uint>(capacity=2048);
+    state Ranks : buffer<uint>(capacity=2048);
+    state Slabs : buffer<DreamInstance>(capacity=2048);
+    state Steps : buffer<DreamInstance>(capacity=2048);
+    state RailL : buffer<DreamInstance>(capacity=2048);
+    state RailR : buffer<DreamInstance>(capacity=2048);
+    state RailPostL : buffer<DreamInstance>(capacity=2048);
+    state RailPostR : buffer<DreamInstance>(capacity=2048);
+    state Lamps : buffer<DreamInstance>(capacity=2048);
+    state LampJobs : counter(of=Lamps);
+    state WorkStart : buffer<uint>(capacity=1);
+
+    hlslfun Classify {
+        threads=(64,1,1);
+        read Centers:buffer<float4>; read Basis:buffer<float4>; param Threshold:float; write Classes:buffer<uint>;
+        hlsl="""
+            Classes[Index] = Centers[Index].w > 0 ? (abs(Basis[Index].w) >= Threshold ? 2u : 1u) : 0u;
+        """;
+    }
+    hlslfun Pave {
+        threads=(64,1,1);
+        read Centers:buffer<float4>; read Basis:buffer<float4>; read Classes:buffer<uint>; param DeckWidth:float;
+        write Stone:buffer<DreamInstance>; write Tread:buffer<DreamInstance>;
+        hlsl="""
+            if (Classes[Index]==0u) { Stone[Index]=(DreamInstance)0; Tread[Index]=(DreamInstance)0; return; }
+            float4 p=Centers[Index]; float3 t=Basis[Index].xyz;
+            float yaw=atan2(t.y,t.x);
+            DreamInstance s;
+            s.Position=float4(p.xyz, Classes[Index]==1);
+            s.Rotation=t.x < -0.9999 ? float4(0,0,1,0) : normalize(float4(0,-t.z,t.y,1.0+t.x));
+            s.Scale=float4(max(0.01,p.w*0.0098),DeckWidth*0.01,0.085,0);
+            Stone[Index]=s;
+            s.Position.w=(Classes[Index]==2);
+            s.Rotation=float4(0,0,sin(yaw*0.5),cos(yaw*0.5));
+            float riser=abs(t.z)*p.w+10.0;
+            s.Position.z-=riser*0.5-5.0;
+            s.Scale=float4(max(0.01,length(t.xy)*p.w*0.01),DeckWidth*0.01,riser*0.01,0);
+            Tread[Index]=s;
+        """;
+    }
+    hlslfun ConnectRails {
+        threads=(64,1,1);
+        read Centers:buffer<float4>; read Basis:buffer<float4>; read Sides:buffer<float4>; read Classes:buffer<uint>; param DeckWidth:float;
+        write Left:buffer<DreamInstance>; write Right:buffer<DreamInstance>;
+        write LeftPost:buffer<DreamInstance>; write RightPost:buffer<DreamInstance>;
+        hlsl="""
+            if (Classes[Index]!=2u) {
+                Left[Index]=(DreamInstance)0; Right[Index]=(DreamInstance)0;
+                LeftPost[Index]=(DreamInstance)0; RightPost[Index]=(DreamInstance)0; return;
+            }
+            float4 p=Centers[Index]; float3 halfChord=Basis[Index].xyz * (p.w*0.5);
+            float4 sides=Sides[Index];
+            uint slots, stride; Classes.GetDimensions(slots,stride);
+            bool first = Classes[max(Index,1u)-1u] != 2u || Index==0u;
+            bool last = Classes[min(Index+1u,slots-1u)] != 2u || Index+1u==slots;
+            for (uint k=0;k<2;k++) {
+                float signedWidth=(k==0 ? -0.5 : 0.5)*DeckWidth;
+                float3 a=p.xyz-halfChord+float3(sides.xy*signedWidth,90.0);
+                float3 b=p.xyz+halfChord+float3(sides.zw*signedWidth,90.0);
+                float3 d=b-a; float len=length(d); float3 t=d/max(len,0.0001);
+                DreamInstance rail;
+                rail.Position=float4((a+b)*0.5, Classes[Index]==2);
+                rail.Rotation=t.x < -0.9999 ? float4(0,0,1,0) : normalize(float4(0,-t.z,t.y,1.0+t.x));
+                rail.Scale=float4(max(0.01,len*0.01),0.075,0.075,0);
+                if(k==0) Left[Index]=rail; else Right[Index]=rail;
+                DreamInstance support;
+                float3 anchor = last && !first ? b : a;
+                support.Position=float4(anchor-float3(0,0,45.0),Classes[Index]==2u && (first || last || Index%2u==0u));
+                support.Rotation=float4(0,0,0,1);
+                support.Scale=float4(0.065,0.065,0.90,0);
+                if(k==0) LeftPost[Index]=support; else RightPost[Index]=support;
+            }
+        """;
+    }
+    hlslfun UpdateRanks {
+        threads=(1,1,1);
+        read Classes:buffer<uint>; readwrite Ordinals:buffer<uint>; write JobCount:counter; write StartAt:buffer<uint>;
+        param Start:uint; param Finish:uint; param Limit:uint;
+        hlsl="""
+            uint start=min(Start,Limit);
+            uint rank=start>0 ? Ordinals[start-1] : 0;
+            uint end=start;
+            for(uint i=start;i<max(Finish,Limit);i++) {
+                uint previous=Ordinals[i];
+                rank=i<Limit ? rank+(Classes[i]==2 ? 1u : 0u) : 0u;
+                if(i>=Finish && rank==previous) break;
+                Ordinals[i]=rank;
+                end=i+1;
+            }
+            StartAt[0]=start;
+            JobCount[0]=end-start;
+        """;
+    }
+    hlslfun RelightAll {
+        threads=(1,1,1);
+        write JobCount:counter; write StartAt:buffer<uint>; param Limit:uint;
+        hlsl="""StartAt[0]=0; JobCount[0]=Limit;""";
+    }
+    hlslfun PlaceLights {
+        threads=(64,1,1);
+        read Centers:buffer<float4>; read Sides:buffer<float4>; read Classes:buffer<uint>;
+        read Ordinals:buffer<uint>; read StartAt:buffer<uint>;
+        param Every:uint; param DeckWidth:float; write LightRows:buffer<DreamInstance>;
+        hlsl="""
+            uint slot=StartAt[0]+Index;
+            bool active=(Every>0 && Classes[slot]==2 && Ordinals[slot]%max(1u,Every)==0);
+            if (!active) { LightRows[slot]=(DreamInstance)0; return; }
+            DreamInstance lamp;
+            lamp.Position=float4(Centers[slot].xyz+float3(Sides[slot].xy*(DeckWidth*0.5+13.0),68),active);
+            lamp.Rotation=float4(0,0,0,1);
+            lamp.Scale=float4(0.14,0.14,1.4,0);
+            LightRows[slot]=lamp;
+        """;
+    }
+    on changed(Path,Spacing,StairGrade,Width) {
+        pass SurfaceKind { run=Classify; over=range(DirtySamples); Centers=Samples; Basis=Tangents; Threshold=StairGrade; Classes=Kinds; }
+        pass Paving { run=Pave; over=range(DirtySamples); Centers=Samples; Basis=Tangents; Classes=Kinds; DeckWidth=Width; Stone=Slabs; Tread=Steps; }
+        pass Handrails { run=ConnectRails; over=range(DirtySeams); Centers=Samples; Basis=Tangents; Sides=EndpointSides; Classes=Kinds; DeckWidth=Width; Left=RailL; Right=RailR; LeftPost=RailPostL; RightPost=RailPostR; }
+        pass StepNumbers { run=UpdateRanks; over=one; Classes=Kinds; Ordinals=Ranks; JobCount=LampJobs; StartAt=WorkStart; Start=DirtyFirst; Finish=DirtyEnd; Limit=SampleLimit; }
+    }
+    on changed(LampEvery) {
+        pass LightInterval { run=RelightAll; over=one; JobCount=LampJobs; StartAt=WorkStart; Limit=TouchedLimit; }
+    }
+    on changed(Path,Spacing,StairGrade,Width,LampEvery) {
+        pass LightPlacement { run=PlaceLights; over=elements(LampJobs); Centers=Samples; Sides=EndpointSides; Classes=Kinds; Ordinals=Ranks; StartAt=WorkStart; Every=LampEvery; DeckWidth=Width; LightRows=Lamps; }
+    }
+    output StonePaving = instances(StoneMesh, Slabs);
+    output StairTreads = instances(StepMesh, Steps);
+    output RailLeft = instances(RailMesh, RailL);
+    output RailRight = instances(RailMesh, RailR);
+    output LeftSupports = instances(RailMesh, RailPostL);
+    output RightSupports = instances(RailMesh, RailPostR);
+    output LampPosts = instances(LampMesh, Lamps);
+}

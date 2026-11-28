@@ -1,0 +1,38 @@
+{
+  "FileVersion": 3,
+  "Version": 2,
+  "VersionName": "0.2",
+  "FriendlyName": "Dream Compute Shader",
+  "Description": "Text-authored GPU compute pipelines, persistent scene outputs and editable terrain.",
+  "Category": "Editor",
+  "EnabledByDefault": true,
+  "CanContainContent": true,
+  "Plugins": [
+    {
+      "Name": "Compushady",
+      "Enabled": true
+    },
+    {
+      "Name": "ProceduralMeshComponent",
+      "Enabled": true
+    }
+  ],
+  "Modules": [
+    {
+      "PlatformAllowList": [
+        "Win64"
+      ],
+      "Name": "DreamComputeShader",
+      "LoadingPhase": "PostConfigInit",
+      "Type": "Runtime"
+    },
+    {
+      "PlatformAllowList": [
+        "Win64"
+      ],
+      "Name": "DreamComputeShaderEditor",
+      "LoadingPhase": "Default",
+      "Type": "Editor"
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+# Dream Compute Pipeline Language
+
+`.dcs` 是 UTF-8 管线源码。一个文件定义一个 `pipeline`。宿主提供事件、输入、脏区和场景槽，编译器校验连接并生成有序执行计划，后端将计划实例化为 UE RDG pass。GPU 算法可以放在三引号正文内，也可以来自独立 HLSL 文件。普通注释只供阅读。
+
+## 最小例子
+
+```text
+pipeline Offset {
+    input Samples : buffer<float4>(capacity=65);
+    state Result : buffer<float4>(capacity=65);
+    param Lift : float = 10;
+
+    hlslfun OffsetZ {
+        threads=(32,1,1);
+        read InPosition : buffer<float4>;
+        write OutPosition : buffer<float4>;
+        param Amount : float;
+        hlsl="""
+            float4 p = InPosition[Index];
+            p.z += Amount;
+            OutPosition[Index] = p;
+        """;
+    }
+
+    on changed(path, lift) {
+        pass Adjust {
+            run=OffsetZ;
+            over=range(DirtySamples);
+            InPosition=Samples;
+            OutPosition=Result;
+            Amount=Lift;
+        }
+    }
+}
+```
+
+宿主发送 `changed` 并标记 `path` 或 `lift` 时，`Adjust` 处理 `DirtySamples` 中受影响的元素。若连续区间为 [18, 51)，它包含 33 个元素，32 线程一组时会发两组。生成的内核入口处理尾组边界并为用户正文提供实际索引。正在使用的状态 Buffer 会保留未触及元素。
+
+## 声明
+
+| 形式 | 用途 |
+|---|---|
+| `input Samples : buffer<float4>(capacity=4096);` | 由 C++ 场景适配器上传或提供的只读数据。 |
+| `state Agents : buffer<Agent>(capacity=10000);` | 管线实例拥有的跨次执行数据。实例首次创建时状态需要初始化。 |
+| `temp Work : buffer<float4>(capacity=4096);` | 单次触发期间传递中间结果，读取前必须在该次执行中有可达的写入。 |
+| `state Height : texture2d<float>(size=(257,257));` | 有固定尺寸的二维数据纹理。 |
+| `state Surface : texture2d<float4>(size=external);` | 要求宿主绑定现有的可写纹理，实际尺寸来自绑定资源。 |
+| `state Count : counter(of=Agents);` | 一个 GPU uint 元素计数，与具名 Buffer 的容量绑定。 |
+| `param StepHeight : float = 15;` | 实例可覆盖的标量，支持 float、int、uint。 |
+| `record Agent { float4 Position; float4 Velocity; }` | 命名的 StructuredBuffer 记录。字段为 32 位标量或向量，以声明顺序组成记录。 |
+| `output Stones = instances(MeshSlot, Steps, Count);` | 将持久 `buffer<DreamInstance>` 与可选持久计数绑定到场景适配器的网格槽。缺省计数取 Buffer 容量。 |
+| `output Hits = events(HitRecords, HitCount, limit=64);` | 供 CPU 显式请求的限量快照。数据须为持久 Buffer，计数器须为该 Buffer 的持久 `counter(of=HitRecords)`。上限以记录个数计，须在 1 与容量之间。 |
+
+`DreamInstance` 固定为三行 `float4`，共 48 字节。Position.xyz 为位置，Position.w 为可见标记；Rotation 为 xyzw 四元数；Scale.xyz 为缩放。导出阶段和计算阶段共用该 ABI。
+
+普通 Buffer 支持 float / int / uint 和它们的 2、3、4 分量向量、自定义记录、DreamInstance。纹理类型支持 int 标量和 float / uint 的 1、2、4 分量。容量是可分配元素数，`counter` 保存 GPU 决定的有效数。当有效数驱动派发时，执行器负责按容量限制、生成间接参数和尾组检查。输入计数 / 状态是数据，调度组数与绘制参数是独立的 GPU 命令参数。
+
+## hlslfun 与资源绑定
+
+- `read` 声明只读资源，`write` 声明写入，`readwrite` 声明同一道 pass 对同一资源的读写。重复绑定同一资源时仅允许全为只读。
+- `param` 声明标量。每道 pass 都必须显式绑定内核的全部端口；参数名、Buffer 类型、纹理维度和元素类型在绑定阶段校验。
+- 内嵌正文用 `threads=(X,Y,Z);` 配置单组布局。各维度须为正整数，Win64 D3D12 每组乘积最多 1024，Z 至多 64。当前维度组合的硬件支持由实际编译后端决定。
+- 每个合法逻辑线程可以使用 `Index`、`Cell`、`Id`、`ActiveCount`。正文模式由框架生成入口和边界检查，适合逐元素计算。`readwrite` 逐格独立更新需要保持同一 pass 中各次调用负责的写入地址唯一。邻域读与写可使用不同的输入和输出步骤。
+- 完整外部入口用 `source=file("Bounds.hlsl"); entry=ReduceBoundsCS;`。路径相对 .dcs 文件所在目录，依赖文件内容也参加程序哈希。外部入口使用它自己的 `[numthreads]`，可选的 `threads=(...)` 是对编译结果的断言。完整入口自行处理边界，尤其是含组内屏障的算法。
+- 源码错误保留导入文件信息；内嵌正文的源行号传递给后端，可将编译错误定位到 .dcs 行。
+
+## 事件、范围和状态
+
+`on init { ... }`、`on tick { ... }`、`on stroke { ... }` 和 `on changed(path, spacing) { ... }` 均为具名事件。宿主显式触发相应名称。`changed` 可带一组关注键，任一相关键改变即可执行。多个 pass 依源文件顺序安排；不同事件的临时资源互相隔离。只监听 `changed(path)` 的生产者无法保证在单独的 `changed(spacing)` 调用中已经提供数据，编译器会指出这种连接。
+
+| over | 范围 |
+|---|---|
+| `one` | 一个逻辑元素。 |
+| `fixed(x,y,z)` | 固定逻辑范围，允许 0。 |
+| `elements(Resource)` | Buffer 的元素容量，纹理的二维尺寸，或 GPU counter 决定的有效数。 |
+| `range(DirtySamples)` | 宿主提供的一维范围。 |
+| `rect(BrushRect)` | 宿主提供的二维格点范围。 |
+| `range(DirtySamples,1)` / `rect(BrushRect,1)` | 两端 / 四边各扩大一格，裁至实际工作范围。 |
+
+当前接口用明确的前后两个持久状态或工作 Buffer 表达帧之间的计算。例如一阶段读旧状态写新状态，下一阶段把结果发布到渲染所读的 Buffer。同一管线可以保留多份独立实例，每份各自拥有其缓冲与参数。
+
+## 检查与执行计划
+
+```powershell
+& "X:\UnrealEngine-5.6\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\DreamGroundDemo.uproject" -run=DreamPipeline -Source="Plugins/DreamComputeShader/Pipelines/SplineStairs.dcs" -Dump="Saved/SplineStairs.plan.txt" -nullrhi -unattended -nopause
+```
+
+`-Source` 和 `-Dump` 的相对路径基于外部工程根目录。返回 0 表示文本和资源连接校验成功，1 表示编译诊断，2 表示参数或输出路径错误。dump 中可看到各资源的容量/步长、事件、实际端口映射、内核组尺寸、工作范围和场景输出。运行时 Shader 字节码和 RHI 接口仍需用目标设备验证。
+
+布局哈希记录跨次调用的资源格式、容量和记录字段。公式、线程组尺寸、网格槽、输出绑定的变化会更新程序哈希，并保留布局兼容的 GPU 数据。例如已有实例可以同时接入两个不同的显示输出，模拟仍从当前帧继续。程序哈希包含整份 .dcs 和引用的外部 HLSL；改变持久资源记录的含义（即使字节数相同）会改变布局哈希，调用者需要显式重建或迁移。解释失败时保留已有的执行计划。
+
+## 与 DreamShader 的关系
+
+DreamShader 的 pass / read / write 分工和映射回源码行号的体验是设计参照。本版词法解析、语义校验和执行计划实现位于 DreamComputeShader 模块中，安装要求见工程 README。
