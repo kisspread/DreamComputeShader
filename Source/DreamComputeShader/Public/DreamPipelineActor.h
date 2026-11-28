@@ -69,6 +69,10 @@ public:
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Pipeline") bool ReloadPipeline();
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Pipeline") bool ResetPipeline();
+#if WITH_EDITOR
+    UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Open Pipeline File", ToolTip="Open this actor's current pipeline source in a text editor."))
+    void OpenPipelineFile() const;
+#endif
     UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Reload .dcs and keep state")) void ApplyPipelineChanges() { ReloadPipeline(); }
     UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Reset GPU state and rebuild")) void ReinitializePipeline() { ResetPipeline(); }
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool UpdateInputs(bool bFull = false);
