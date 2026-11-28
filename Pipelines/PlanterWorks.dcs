@@ -1,0 +1,140 @@
+// A 12-carrier line, prefilled from left to right with progressively older plants.
+// A mesh slot describes one plant part. Every shape, attachment and growth stage is built on the GPU.
+pipeline PlanterWorks {
+    param DeltaTime : float = 0.016;
+    param BeltSpeed : float = 55;
+    param Seed : uint = 137;
+    action NextCultivar = pressed(C, Gamepad_FaceButton_Left);
+    action FastBelt = held(LeftShift, Gamepad_RightShoulder);
+
+    // Factory = finished pots, next recipe (0 mixed, 1 coral, 2 gold, 3 lilac), crossings this tick, reserved.
+    state Factory : buffer<uint4>(capacity=1);
+    state BeltPhase : buffer<float>(capacity=1);
+    // Genome = production serial, seed, phenotype, recipe at birth. Habit.xyz is the mature trunk tip above the soil.
+    state Genomes : buffer<uint4>(capacity=12);
+    state Habits : buffer<float4>(capacity=12);
+    temp Born : buffer<uint>(capacity=12);
+    temp Carriers : buffer<float4>(capacity=12);
+
+    record BranchRecipe { float4 Joint; float4 Elbow; float4 Crown; uint4 Traits; }
+    state Architecture : buffer<BranchRecipe>(capacity=72);
+    state GravelLayout : buffer<float4>(capacity=96);
+    state Pots : buffer<DreamInstance>(capacity=12);
+    state Stones : buffer<DreamInstance>(capacity=96);
+    state Stems : buffer<DreamInstance>(capacity=156);
+    state Leaves : buffer<DreamInstance>(capacity=288);
+    state Corals : buffer<DreamInstance>(capacity=72);
+    state Golds : buffer<DreamInstance>(capacity=72);
+    state Lilacs : buffer<DreamInstance>(capacity=72);
+    state LineMarks : buffer<DreamInstance>(capacity=33);
+
+    hlslfun EmptyLine {
+        threads=(16,1,1); write ClockOut:buffer<float>; write LineOut:buffer<uint4>; write GenesOut:buffer<uint4>;
+        hlsl="""
+            GenesOut[Index]=0;
+            if (Index==0) { ClockOut[0]=0; LineOut[0]=0; }
+        """;
+    }
+    hlslfun AdvanceBelt {
+        threads=(1,1,1); readwrite Phase:buffer<float>; readwrite Line:buffer<uint4>;
+        param Dt:float; param Speed:float; param NextRecipe:uint; param Fast:uint;
+        hlsl="""
+            // Keep the moving float bounded to one carrier pitch, even in a long-running workshop.
+            float travel=Phase[0]+max(Dt,0.0)*max(Speed,0.0)*(Fast!=0u ? 3.0 : 1.0);
+            uint crossed=(uint)floor(travel/105.0);
+            Phase[0]=travel-105.0*crossed;
+            uint4 state=Line[0];
+            state.x+=crossed;
+            state.y=(state.y+NextRecipe)%4u;
+            state.z=crossed;
+            Line[0]=state;
+        """;
+    }
+    hlslfun LoadCarriers {
+        threads=(16,1,1); read Phase:buffer<float>; read Line:buffer<uint4>; param StockSeed:uint;
+        readwrite Genes:buffer<uint4>; write Newborn:buffer<uint>; write BedOut:buffer<float4>; write PotOut:buffer<DreamInstance>;
+        hlsl="""
+            uint4 order=Line[0];
+            uint position=Index+order.x;
+            uint serial=12u-Index+12u*(position/12u);
+            bool replace=Genes[Index].x!=serial;
+            Newborn[Index]=replace ? 1u : 0u;
+            if (replace) {
+                uint h=serial*747796405u+StockSeed*2891336453u+order.y*277803737u;
+                h=((h>>((h>>28u)+4u))^h)*277803737u;
+                h=(h>>22u)^h;
+                uint phenotype=order.y!=0u ? order.y-1u : h%3u;
+                Genes[Index]=uint4(serial,h,phenotype,order.y);
+            }
+            float distance=105.0*(position%12u)+Phase[0];
+            float x=distance-630.0;
+            BedOut[Index]=float4(x,0,38.0,distance/1260.0);
+            DreamInstance pot;
+            pot.Position=float4(x,0,0,1);
+            pot.Rotation=float4(0,0,0,1);
+            pot.Scale=float4(1,1,1,0);
+            PotOut[Index]=pot;
+        """;
+    }
+
+    hlslfun Breed {
+        read Newborn:buffer<uint>; read Genes:buffer<uint4>; write HabitOut:buffer<float4>;
+        write ArmOut:buffer<BranchRecipe>; write PebbleOut:buffer<float4>;
+        source=file("PlanterBotany.hlsl"); entry=BreedPlant;
+    }
+    hlslfun MarkLine {
+        threads=(32,1,1); read Phase:buffer<float>; read Line:buffer<uint4>; write MarkRows:buffer<DreamInstance>;
+        hlsl="""
+            uint4 order=Line[0];
+            DreamInstance mark;
+            mark.Rotation=float4(0,0,0,1);
+            if (Index < 32u) {
+                // The rubber surface is 1380 cm long. 92 carrier pitches span exactly seven laps.
+                float offset=105.0*(order.x%92u)+Phase[0];
+                float x=fmod((Index%16u)*(1380.0/16.0)+offset,1380.0)-690.0;
+                mark.Position=float4(x, Index < 16u ? -36.0 : 36.0, 0.35, 1);
+                mark.Scale=float4(0.024,0.12,0.0065,0);
+            } else {
+                // A single bar lights the four-position cultivar panel immediately, before the next pot is born.
+                mark.Position=float4(166.0-29.0*order.y,-101.5,10.5,1);
+                mark.Scale=float4(0.16,0.04,0.02,0);
+            }
+            MarkRows[Index]=mark;
+        """;
+    }
+    hlslfun PlaceGravel {
+        read Beds:buffer<float4>; read Pebbles:buffer<float4>; write StoneRows:buffer<DreamInstance>;
+        source=file("PlanterBotany.hlsl"); entry=PlaceStones;
+    }
+    hlslfun Grow {
+        read Beds:buffer<float4>; read HabitsIn:buffer<float4>; read Arms:buffer<BranchRecipe>;
+        write StemRows:buffer<DreamInstance>; write LeafRows:buffer<DreamInstance>;
+        write CoralRows:buffer<DreamInstance>; write GoldRows:buffer<DreamInstance>; write LilacRows:buffer<DreamInstance>;
+        source=file("PlanterBotany.hlsl"); entry=GrowBranch;
+    }
+
+    on init {
+        pass Reset {run=EmptyLine; over=elements(Genomes); ClockOut=BeltPhase; LineOut=Factory; GenesOut=Genomes;}
+        pass Prefill {run=LoadCarriers; over=elements(Genomes); Phase=BeltPhase; Line=Factory; StockSeed=Seed; Genes=Genomes; Newborn=Born; BedOut=Carriers; PotOut=Pots;}
+        pass BreedStock {run=Breed; over=elements(Genomes); Newborn=Born; Genes=Genomes; HabitOut=Habits; ArmOut=Architecture; PebbleOut=GravelLayout;}
+        pass LayInitialGravel {run=PlaceGravel; over=elements(Stones); Beds=Carriers; Pebbles=GravelLayout; StoneRows=Stones;}
+        pass OpenGreenhouse {run=Grow; over=elements(Architecture); Beds=Carriers; HabitsIn=Habits; Arms=Architecture; StemRows=Stems; LeafRows=Leaves; CoralRows=Corals; GoldRows=Golds; LilacRows=Lilacs;}
+        pass SetIndicators {run=MarkLine; over=elements(LineMarks); Phase=BeltPhase; Line=Factory; MarkRows=LineMarks;}
+    }
+    on tick {
+        pass Conveyor {run=AdvanceBelt; over=one; Phase=BeltPhase; Line=Factory; Dt=DeltaTime; Speed=BeltSpeed; NextRecipe=NextCultivar; Fast=FastBelt;}
+        pass Refill {run=LoadCarriers; over=elements(Genomes); Phase=BeltPhase; Line=Factory; StockSeed=Seed; Genes=Genomes; Newborn=Born; BedOut=Carriers; PotOut=Pots;}
+        pass Germinate {run=Breed; over=elements(Genomes); Newborn=Born; Genes=Genomes; HabitOut=Habits; ArmOut=Architecture; PebbleOut=GravelLayout;}
+        pass LayGravel {run=PlaceGravel; over=elements(Stones); Beds=Carriers; Pebbles=GravelLayout; StoneRows=Stones;}
+        pass GrowCanopy {run=Grow; over=elements(Architecture); Beds=Carriers; HabitsIn=Habits; Arms=Architecture; StemRows=Stems; LeafRows=Leaves; CoralRows=Corals; GoldRows=Golds; LilacRows=Lilacs;}
+        pass UpdateIndicators {run=MarkLine; over=elements(LineMarks); Phase=BeltPhase; Line=Factory; MarkRows=LineMarks;}
+    }
+    output Planters=instances(PotMesh,Pots);
+    output Gravel=instances(StoneMesh,Stones);
+    output Branches=instances(StemMesh,Stems);
+    output Foliage=instances(LeafMesh,Leaves);
+    output CoralFlowers=instances(BloomCoralMesh,Corals);
+    output GoldFlowers=instances(BloomGoldMesh,Golds);
+    output LilacFlowers=instances(BloomLilacMesh,Lilacs);
+    output LineIndicators=instances(LineMarkMesh,LineMarks);
+}
