@@ -20,6 +20,7 @@ pipeline SplineStairs {
     state RailPostL : buffer<DreamInstance>(capacity=2048);
     state RailPostR : buffer<DreamInstance>(capacity=2048);
     state Lamps : buffer<DreamInstance>(capacity=2048);
+    state OppositeLamps : buffer<DreamInstance>(capacity=2048);
     state LampJobs : counter(of=Lamps);
     state WorkStart : buffer<uint>(capacity=1);
 
@@ -113,16 +114,25 @@ pipeline SplineStairs {
         threads=(64,1,1);
         read Centers:buffer<float4>; read Sides:buffer<float4>; read Classes:buffer<uint>;
         read Ordinals:buffer<uint>; read StartAt:buffer<uint>;
-        param Every:uint; param DeckWidth:float; write LightRows:buffer<DreamInstance>;
+        param Every:uint; param DeckWidth:float;
+        write LightRows:buffer<DreamInstance>; write OppositeRows:buffer<DreamInstance>;
         hlsl="""
             uint slot=StartAt[0]+Index;
             bool active=(Every>0 && Classes[slot]==2 && Ordinals[slot]%max(1u,Every)==0);
-            if (!active) { LightRows[slot]=(DreamInstance)0; return; }
+            if (!active) {
+                LightRows[slot]=(DreamInstance)0;
+                OppositeRows[slot]=(DreamInstance)0;
+                return;
+            }
+            float3 center=Centers[slot].xyz+float3(0,0,68);
+            float3 offset=float3(Sides[slot].xy*(DeckWidth*0.5+13.0),0);
             DreamInstance lamp;
-            lamp.Position=float4(Centers[slot].xyz+float3(Sides[slot].xy*(DeckWidth*0.5+13.0),68),active);
+            lamp.Position=float4(center+offset,1);
             lamp.Rotation=float4(0,0,0,1);
             lamp.Scale=float4(0.14,0.14,1.4,0);
             LightRows[slot]=lamp;
+            lamp.Position.xyz=center-offset;
+            OppositeRows[slot]=lamp;
         """;
     }
     on changed(Path,Spacing,StairGrade,Width) {
@@ -135,7 +145,7 @@ pipeline SplineStairs {
         pass LightInterval { run=RelightAll; over=one; JobCount=LampJobs; StartAt=WorkStart; Limit=TouchedLimit; }
     }
     on changed(Path,Spacing,StairGrade,Width,LampEvery) {
-        pass LightPlacement { run=PlaceLights; over=elements(LampJobs); Centers=Samples; Sides=EndpointSides; Classes=Kinds; Ordinals=Ranks; StartAt=WorkStart; Every=LampEvery; DeckWidth=Width; LightRows=Lamps; }
+        pass LightPlacement { run=PlaceLights; over=elements(LampJobs); Centers=Samples; Sides=EndpointSides; Classes=Kinds; Ordinals=Ranks; StartAt=WorkStart; Every=LampEvery; DeckWidth=Width; LightRows=Lamps; OppositeRows=OppositeLamps; }
     }
     output StonePaving = instances(StoneMesh, Slabs);
     output StairTreads = instances(StepMesh, Steps);
@@ -144,4 +154,5 @@ pipeline SplineStairs {
     output LeftSupports = instances(RailMesh, RailPostL);
     output RightSupports = instances(RailMesh, RailPostR);
     output LampPosts = instances(LampMesh, Lamps);
+    output OppositeLampPosts = instances(LampMesh, OppositeLamps);
 }
