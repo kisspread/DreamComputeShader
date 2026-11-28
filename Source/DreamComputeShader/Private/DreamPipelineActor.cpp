@@ -2,18 +2,29 @@
 #include "DreamInstanceComponent.h"
 #include "Algo/BinarySearch.h"
 #include "Components/SplineComponent.h"
+#include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Interfaces/IPluginManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
 #include "Misc/Paths.h"
+#include "SceneView.h"
+#include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Widgets/SViewport.h"
 #if WITH_EDITOR
+#include "Editor.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "LevelEditorViewport.h"
 #include "Misc/MessageDialog.h"
+#include "SEditorViewport.h"
+#include "Slate/SceneViewport.h"
 #endif
 
 namespace
@@ -36,6 +47,86 @@ void UploadSlice(FDreamPipelineInvocation& Invocation, FName Name, const TArray<
     Upload.Name = Name;
     Upload.FirstElement = First;
     Upload.Bytes.Append(reinterpret_cast<const uint8*>(Source.GetData() + First), Count * sizeof(FVector4f));
+}
+
+bool GetHoveredPixel(FViewport* Viewport, const TSharedPtr<SViewport>& Widget, FIntPoint& Pixel)
+{
+    if (!Viewport || !Widget || !Widget->IsHovered()) return false;
+    Viewport->GetMousePos(Pixel);
+    return FIntRect(FIntPoint::ZeroValue, Viewport->GetSizeXY()).Contains(Pixel);
+}
+
+bool GetCursorRay(UWorld* World, FVector& Origin, FVector& Direction)
+{
+    if (!World || !FSlateApplication::IsInitialized()) return false;
+    const FSlateApplication& Slate = FSlateApplication::Get();
+    if (!Slate.IsActive() || Slate.GetActiveModalWindow()) return false;
+
+    FIntPoint Pixel(-1, -1);
+    if (World->IsGameWorld())
+    {
+        UGameViewportClient* Client = World->GetGameViewport();
+        if (!Client || !World->GetGameInstance() ||
+            !GetHoveredPixel(Client->Viewport, Client->GetGameViewportWidget(), Pixel)) return false;
+        if (Client->Viewport->HasMouseCapture() && !Client->Viewport->IsCursorVisible()) return false;
+        for (ULocalPlayer* Player : World->GetGameInstance()->GetLocalPlayers())
+        {
+            FSceneViewProjectionData Projection;
+            if (Player && Player->ViewportClient == Client && Player->GetProjectionData(Client->Viewport, Projection) &&
+                Projection.GetConstrainedViewRect().Contains(Pixel))
+            {
+                FSceneView::DeprojectScreenToWorld(FVector2D(Pixel), Projection.GetConstrainedViewRect(),
+                    Projection.ComputeViewProjectionMatrix().InverseFast(), Origin, Direction);
+                return true;
+            }
+        }
+    }
+#if WITH_EDITOR
+    else if (World->WorldType == EWorldType::Editor && GEditor && !GEditor->PlayWorld)
+    {
+        for (FLevelEditorViewportClient* Client : GEditor->GetLevelViewportClients())
+        {
+            if (!Client || Client->GetWorld() != World || !Client->IsPerspective() || Client->IsTracking()) continue;
+            const TSharedPtr<SEditorViewport> EditorWidget = Client->GetEditorViewportWidget();
+            const TSharedPtr<FSceneViewport> Viewport = EditorWidget ? EditorWidget->GetSceneViewport() : nullptr;
+            if (!Viewport || Client->Viewport != Viewport.Get() || Viewport->HasMouseCapture() ||
+                !GetHoveredPixel(Viewport.Get(), Viewport->GetViewportWidget().Pin(), Pixel)) continue;
+
+            FSceneViewFamilyContext Family(FSceneViewFamily::ConstructionValues(
+                Viewport.Get(), Client->GetScene(), Client->EngineShowFlags).SetRealtimeUpdate(Client->IsRealtime()));
+            const FSceneView* View = Client->CalcSceneView(&Family);
+            if (View && View->UnscaledViewRect.Contains(Pixel))
+            {
+                View->DeprojectFVector2D(FVector2D(Pixel), Origin, Direction);
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
+void BindCursorRay(FDreamPipelineInvocation& Invocation, const ADreamPipelineActor& Actor)
+{
+    static const FName ActiveName(TEXT("CursorActive"));
+    double* Active = Invocation.Scalars.Find(ActiveName);
+    if (!Active) return;
+    *Active = 0;
+    FVector WorldOrigin, WorldDirection;
+    if (!GetCursorRay(Actor.GetWorld(), WorldOrigin, WorldDirection)) return;
+
+    const FTransform& Transform = Actor.GetActorTransform();
+    const FVector Origin = Transform.InverseTransformPosition(WorldOrigin);
+    const FVector Direction = Transform.InverseTransformVector(WorldDirection).GetSafeNormal();
+    if (Origin.ContainsNaN() || Direction.ContainsNaN() || Direction.IsNearlyZero()) return;
+    *Active = 1;
+    static const FName Origins[] = {TEXT("CursorX"), TEXT("CursorY"), TEXT("CursorZ")};
+    static const FName Directions[] = {TEXT("CursorDirX"), TEXT("CursorDirY"), TEXT("CursorDirZ")};
+    for (int Axis = 0; Axis < 3; ++Axis)
+    {
+        if (double* Param = Invocation.Scalars.Find(Origins[Axis])) *Param = Origin[Axis];
+        if (double* Param = Invocation.Scalars.Find(Directions[Axis])) *Param = Direction[Axis];
+    }
 }
 }
 
@@ -416,6 +507,7 @@ bool ADreamPipelineActor::StepSimulation(float DeltaSeconds)
     const auto* P = GPU.GetPlan();
     if (!P && !ReloadPipeline()) return false;
     auto I = MakeInvocation(TEXT("tick"));
+    BindCursorRay(I, *this);
     if (GPU.GetPlan()->FindParam(TEXT("DeltaTime"))) I.Scalars.Add(TEXT("DeltaTime"), FMath::Max(0.f, DeltaSeconds));
     FString Error;
     if (!ExecuteWithEvents(I,Error)) return Fail(Error);

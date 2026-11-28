@@ -14,6 +14,16 @@ pipeline FishSchool {
     param Cohesion : float = 0.60;
     param BoundaryStrength : float = 330;
     param Wander : float = 15;
+    // The host supplies a local-space ray through the cursor. Distances are in cm.
+    param CursorActive : uint = 0;
+    param CursorX : float = 0;
+    param CursorY : float = 0;
+    param CursorZ : float = 0;
+    param CursorDirX : float = 0;
+    param CursorDirY : float = 0;
+    param CursorDirZ : float = 0;
+    param CursorRadius : float = 240;
+    param CursorStrength : float = 540;
 
     record FishState { float4 Position; float4 Velocity; }
     state Fish : buffer<FishState>(capacity=2048);
@@ -72,6 +82,8 @@ pipeline FishSchool {
         param Dt:float; param Cruise:float; param SpeedLimit:float; param AccelLimit:float;
         param Sight:float; param PersonalSpace:float; param Separate:float; param Align:float; param Gather:float;
         param Wall:float; param Meander:float;
+        param CursorEnabled:uint; param RayX:float; param RayY:float; param RayZ:float;
+        param DirX:float; param DirY:float; param DirZ:float; param Radius:float; param Repulsion:float;
         hlsl="""
             FishState fish=Previous[Index];
             float3 p=fish.Position.xyz, v=fish.Velocity.xyz;
@@ -122,6 +134,23 @@ pipeline FishSchool {
             acceleration-=max(0.0,Wall)*sign(p)*edge*edge;
             float phase=fish.Velocity.w;
             acceleration+=max(Meander,0.0)*float3(sin(phase+Index),cos(phase+Index*0.71),0.35*sin(phase+Index*0.37));
+            float3 ray=float3(DirX,DirY,DirZ);
+            float rayLength2=dot(ray,ray);
+            if(CursorEnabled!=0u && Radius>0.0 && Repulsion>0.0 && rayLength2>1e-8) {
+                ray*=rsqrt(rayLength2);
+                float3 fromEye=p-float3(RayX,RayY,RayZ);
+                float along=dot(fromEye,ray);
+                float3 away=fromEye-along*ray;
+                float distance2=dot(away,away);
+                if(along>=0.0 && distance2<Radius*Radius) {
+                    float distanceToRay=sqrt(distance2);
+                    // A fish exactly under the cursor has no radial direction. Send adjacent IDs to opposite sides.
+                    float3 reference=abs(ray.z)<0.9 ? float3(0,0,1) : float3(0,1,0);
+                    float3 sidestep=normalize(cross(ray,reference))*((Index&1u)==0u ? 1.0 : -1.0);
+                    float3 escape=distanceToRay>0.001 ? away/distanceToRay : sidestep;
+                    acceleration+=escape*(Repulsion*(1.0-smoothstep(0.0,Radius,distanceToRay)));
+                }
+            }
             acceleration*=min(1.0,max(0.0,AccelLimit)/max(length(acceleration),1e-5));
             float dt=clamp(Dt,0.0,0.1);
             v+=acceleration*dt;
@@ -174,6 +203,8 @@ pipeline FishSchool {
             Dt=DeltaTime; Cruise=CruiseSpeed; SpeedLimit=MaxSpeed; AccelLimit=MaxAcceleration;
             Sight=VisionRadius; PersonalSpace=SeparationRadius; Separate=Separation; Align=Alignment; Gather=Cohesion;
             Wall=BoundaryStrength; Meander=Wander;
+            CursorEnabled=CursorActive; RayX=CursorX; RayY=CursorY; RayZ=CursorZ;
+            DirX=CursorDirX; DirY=CursorDirY; DirZ=CursorDirZ; Radius=CursorRadius; Repulsion=CursorStrength;
         }
         pass Display {run=PublishFish; over=elements(Live); Next=NextFish; FishOut=Fish; Rows=Instances;}
     }
