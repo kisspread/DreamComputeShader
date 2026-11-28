@@ -69,6 +69,16 @@ struct FDreamRecordField
     FDreamSourceSpan Span;
 };
 
+enum class EDreamButtonMode : uint8 { Pressed, Released, Held };
+
+struct FDreamButtonAction
+{
+    FName Name;
+    EDreamButtonMode Mode = EDreamButtonMode::Pressed;
+    TArray<FName> Keys;
+    bool operator==(const FDreamButtonAction&) const = default;
+};
+
 struct FDreamRecordDecl
 {
     FName Name;
@@ -146,6 +156,7 @@ struct DREAMCOMPUTESHADER_API FDreamPipelinePlan
     TArray<FDreamRecordDecl> Records;
     TArray<FDreamResourceDecl> Resources;
     TArray<FDreamParamDecl> Params;
+    TArray<FDreamButtonAction> Actions;
     TArray<FDreamKernelDecl> Kernels;
     TArray<FDreamPassDecl> Passes;
     TArray<FDreamOutputDecl> Outputs;

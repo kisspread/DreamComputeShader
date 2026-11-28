@@ -1,6 +1,7 @@
 #include "DreamPipelineActor.h"
 #include "DreamInstanceComponent.h"
 #include "Algo/BinarySearch.h"
+#include "Components/InputComponent.h"
 #include "Components/SplineComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -8,6 +9,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "GameFramework/PlayerController.h"
 #include "Interfaces/IPluginManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
@@ -180,6 +182,7 @@ bool ADreamPipelineActor::Load(bool bReset)
         return true;
     }
     const bool bNewState = !GPU.GetPlan() || bReset;
+    const bool bRebindActions = bNewState || Candidate.Actions != GPU.GetPlan()->Actions;
     if (bReset)
     {
         FDreamPipelineGPU Fresh;
@@ -187,6 +190,11 @@ bool ADreamPipelineActor::Load(bool bReset)
         GPU = MoveTemp(Fresh);
     }
     else if (!GPU.LoadPlan(Candidate, Error)) return Fail(Error);
+    if (bRebindActions)
+    {
+        DetachActionPlayer();
+        RefreshActionPlayer();
+    }
     LastSource = PipelineFile;
     LastError.Reset();
     ++OutputGeneration;
@@ -502,15 +510,79 @@ bool ADreamPipelineActor::UpdateInputs(bool bFull)
     return true;
 }
 
+void ADreamPipelineActor::DetachActionPlayer()
+{
+    if (APlayerController* Player = ActionPlayer.Get())
+    {
+        RemoveTickPrerequisiteActor(Player);
+        if (ActionInput) Player->PopInputComponent(ActionInput);
+    }
+    if (ActionInput) ActionInput->DestroyComponent();
+    ActionInput = nullptr;
+    ActionPlayer.Reset();
+    PendingButtonEvents.Reset();
+}
+
+void ADreamPipelineActor::RefreshActionPlayer()
+{
+    const FDreamPipelinePlan* Plan = GPU.GetPlan();
+    if (!Plan || Plan->Actions.IsEmpty() || !HasActorBegunPlay()) return;
+    UGameInstance* Game = GetGameInstance();
+    APlayerController* Player = Game ? Game->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+    if (Player == ActionPlayer.Get() && (Player || !ActionInput)) return;
+    DetachActionPlayer();
+    if (!Player) return;
+    ActionPlayer = Player;
+    AddTickPrerequisiteActor(Player);
+    ActionInput = NewObject<UInputComponent>(this, NAME_None, RF_Transient);
+    ActionInput->RegisterComponent();
+    for (const FDreamButtonAction& Action : Plan->Actions)
+    {
+        if (Action.Mode == EDreamButtonMode::Held) continue;
+        const EInputEvent Event = Action.Mode == EDreamButtonMode::Pressed ? IE_Pressed : IE_Released;
+        for (FName Key : Action.Keys)
+        {
+            FInputKeyBinding Binding(FInputChord(FKey(Key)), Event);
+            Binding.bConsumeInput = false;
+            Binding.KeyDelegate.GetDelegateForManualSet().BindUObject(this, &ADreamPipelineActor::CountButtonEvent, Action.Name);
+            ActionInput->KeyBindings.Add(MoveTemp(Binding));
+        }
+    }
+    Player->PushInputComponent(ActionInput);
+}
+
+void ADreamPipelineActor::CountButtonEvent(FName Action)
+{
+    uint32& Count = PendingButtonEvents.FindOrAdd(Action);
+    if (Count < MAX_uint32) ++Count;
+}
+
+void ADreamPipelineActor::EndPlay(const EEndPlayReason::Type Reason)
+{
+    DetachActionPlayer();
+    Super::EndPlay(Reason);
+}
+
 bool ADreamPipelineActor::StepSimulation(float DeltaSeconds)
 {
     const auto* P = GPU.GetPlan();
     if (!P && !ReloadPipeline()) return false;
     auto I = MakeInvocation(TEXT("tick"));
     BindCursorRay(I, *this);
+    RefreshActionPlayer();
+    if (APlayerController* Player = ActionPlayer.Get())
+    {
+        for (const FDreamButtonAction& Action : GPU.GetPlan()->Actions)
+        {
+            I.Scalars.FindChecked(Action.Name) = Action.Mode == EDreamButtonMode::Held
+                ? Action.Keys.ContainsByPredicate([Player](FName Key) { return Player->IsInputKeyDown(FKey(Key)); })
+                : PendingButtonEvents.FindRef(Action.Name);
+        }
+    }
     if (GPU.GetPlan()->FindParam(TEXT("DeltaTime"))) I.Scalars.Add(TEXT("DeltaTime"), FMath::Max(0.f, DeltaSeconds));
     FString Error;
     if (!ExecuteWithEvents(I,Error)) return Fail(Error);
+    PendingButtonEvents.Reset();
     PublishOutputs(I);
     return true;
 }
@@ -528,6 +600,7 @@ void ADreamPipelineActor::Tick(float DeltaSeconds)
     if (const auto* P = GPU.GetPlan())
     {
         UpdateInputs();
+        if (!bRunSimulation) RefreshActionPlayer();
         if (bRunSimulation && P->Passes.ContainsByPredicate([](const FDreamPassDecl& Pass){ return Pass.Trigger == TEXT("tick"); }))
             StepSimulation(DeltaSeconds);
     }

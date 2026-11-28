@@ -47,9 +47,12 @@ pipeline Offset {
 | `state Surface : texture2d<float4>(size=external);` | 要求宿主绑定现有的可写纹理，实际尺寸来自绑定资源。 |
 | `state Count : counter(of=Agents);` | 一个 GPU uint 元素计数，与具名 Buffer 的容量绑定。 |
 | `param StepHeight : float = 15;` | 实例可覆盖的标量，支持 float、int、uint。 |
+| `action FastBelt = held(LeftShift, Gamepad_RightShoulder);` | 将多个 UE 数字按键映射为同一个 uint 动作，供 tick 中的 HLSL 端口使用。 |
 | `record Agent { float4 Position; float4 Velocity; }` | 命名的 StructuredBuffer 记录。字段为 32 位标量或向量，以声明顺序组成记录。 |
 | `output Stones = instances(MeshSlot, Steps, Count);` | 将持久 `buffer<DreamInstance>` 与可选持久计数绑定到场景适配器的网格槽。缺省计数取 Buffer 容量。 |
 | `output Hits = events(HitRecords, HitCount, limit=64);` | 供 CPU 显式请求的限量快照。数据须为持久 Buffer，计数器须为该 Buffer 的持久 `counter(of=HitRecords)`。上限以记录个数计，须在 1 与容量之间。 |
+
+动作名可以直接连到 `hlslfun` 的 `uint` 端口。例如在车间里，`action NextCultivar = pressed(C, Gamepad_FaceButton_Left);` 同时接受键盘 C 与手柄左侧面键。`pressed` 和 `released` 分别累计各绑定键的按下、松开次数。下一次成功的模拟 tick 消费这个计数，两次快速点按可以得到 2。`held` 在任意一个绑定键按住时为 1，全部松开后为 0。按键使用 UE 的数字键名，修改文件即可重新绑定。本地 Play/游戏从第一个本地玩家接收输入。编辑器预览默认提供 0，可在 Actor 的 Parameters 里覆盖动作值做单步调试。
 
 `DreamInstance` 固定为三行 `float4`，共 48 字节。Position.xyz 为位置，Position.w 为可见标记；Rotation 为 xyzw 四元数；Scale.xyz 为缩放。导出阶段和计算阶段共用该 ABI。
 

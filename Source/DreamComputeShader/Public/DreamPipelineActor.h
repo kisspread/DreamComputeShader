@@ -6,6 +6,8 @@
 #include "DreamPipelineActor.generated.h"
 
 class USplineComponent;
+class UInputComponent;
+class APlayerController;
 class UStaticMesh;
 class UMaterialInterface;
 class UDreamInstanceComponent;
@@ -82,6 +84,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Pipeline|Inspection") TArray<int32> InspectIntegers(FName Resource) const;
 
     virtual void Tick(float DeltaSeconds) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual bool ShouldTickIfViewportsOnly() const override { return true; }
     virtual void OnConstruction(const FTransform& Transform) override;
 #if WITH_EDITOR
@@ -91,6 +94,12 @@ public:
 private:
     UPROPERTY(Transient, DuplicateTransient, NonTransactional) TArray<TObjectPtr<UDreamInstanceComponent>> DrawComponents;
     FDreamPipelineGPU GPU;
+    UPROPERTY(Transient, DuplicateTransient) TObjectPtr<UInputComponent> ActionInput;
+    TWeakObjectPtr<APlayerController> ActionPlayer;
+    TMap<FName, uint32> PendingButtonEvents;
+    void RefreshActionPlayer();
+    void DetachActionPlayer();
+    void CountButtonEvent(FName Action);
     FString LastSource;
     TMap<FName, double> PreviousParameters;
     TArray<FVector4f> Samples, Tangents, EndpointSides;

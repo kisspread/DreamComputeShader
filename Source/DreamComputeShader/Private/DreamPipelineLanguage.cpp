@@ -1,6 +1,7 @@
 #include "DreamPipelineLanguage.h"
 
 #include "HAL/FileManager.h"
+#include "InputCoreTypes.h"
 #include "Misc/DefaultValueHelper.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -342,6 +343,8 @@ class FParser
                 Resource(EDreamResourceLife::Temp, Key.Span);
             else if (Accept(TEXT("param")))
                 Parameter(Key.Span);
+            else if (Accept(TEXT("action")))
+                Action(Key.Span);
             else if (Accept(TEXT("record")))
                 Record(Key.Span);
             else if (Accept(TEXT("hlslfun")))
@@ -351,7 +354,7 @@ class FParser
             else if (Accept(TEXT("output")))
                 Output(Key.Span);
             else
-                Fail(Token.Span, TEXT("Expected input, state, temp, param, record, hlslfun, on or output"));
+                Fail(Token.Span, TEXT("Expected input, state, temp, param, action, record, hlslfun, on or output"));
             Accept(TEXT(";"));
         }
         if (bOk && Token.Kind != EToken::End)
@@ -512,6 +515,31 @@ class FParser
         Expect(TEXT(")"));
         Expect(TEXT(";"));
         Plan.Resources.Add(MoveTemp(R));
+    }
+    void Action(const FDreamSourceSpan &S)
+    {
+        FDreamButtonAction A;
+        A.Name = Unique(Symbols);
+        Expect(TEXT("="));
+        if (Accept(TEXT("held"))) A.Mode = EDreamButtonMode::Held;
+        else if (Accept(TEXT("released"))) A.Mode = EDreamButtonMode::Released;
+        else Expect(TEXT("pressed"));
+        Expect(TEXT("("));
+        do
+        {
+            const auto KeySpan = Token.Span;
+            const FName KeyName = Name();
+            const FKey Key(KeyName);
+            if (!Key.IsValid() || Key.IsAnalog() || Key == EKeys::AnyKey)
+                Fail(KeySpan, TEXT("Expected a digital UE key, got '") + KeyName.ToString() + TEXT("'"));
+            if (A.Keys.Contains(KeyName))
+                Fail(KeySpan, TEXT("Duplicate action key '") + KeyName.ToString() + TEXT("'"));
+            A.Keys.Add(KeyName);
+        } while (bOk && Accept(TEXT(",")));
+        Expect(TEXT(")"));
+        Expect(TEXT(";"));
+        Plan.Params.Add({A.Name, TEXT("uint"), 0, S});
+        Plan.Actions.Add(MoveTemp(A));
     }
     void Parameter(const FDreamSourceSpan &S)
     {
@@ -1102,6 +1130,13 @@ FString FDreamPipelinePlan::Dump() const
                                DreamDCS::KindName(R.Kind), *R.ElementType, R.Capacity, R.Stride);
     for (const auto &P : Params)
         Out += FString::Printf(TEXT("  param %s %s = %.9g\n"), *P.Type, *P.Name.ToString(), P.DefaultValue);
+    for (const auto &A : Actions)
+    {
+        const TCHAR* Mode = A.Mode == EDreamButtonMode::Held ? TEXT("held") :
+                            A.Mode == EDreamButtonMode::Released ? TEXT("released") : TEXT("pressed");
+        Out += FString::Printf(TEXT("  action %s = %s(%s)\n"), *A.Name.ToString(), Mode,
+            *FString::JoinBy(A.Keys, TEXT(", "), [](FName Key) { return Key.ToString(); }));
+    }
     for (const auto &P : Passes)
     {
         const auto *K = FindKernel(P.Kernel);

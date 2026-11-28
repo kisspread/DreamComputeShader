@@ -6,7 +6,7 @@ public class DreamComputeShader : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "RHI", "RenderCore" });
-        PrivateDependencyModuleNames.AddRange(new[] { "Compushady", "Renderer", "Projects", "Slate", "SlateCore" });
+        PrivateDependencyModuleNames.AddRange(new[] { "Compushady", "Renderer", "Projects", "Slate", "SlateCore", "InputCore" });
         RuntimeDependencies.Add("$(PluginDir)/Pipelines/...", StagedFileType.NonUFS);
         if (Target.bBuildEditor)
         {
