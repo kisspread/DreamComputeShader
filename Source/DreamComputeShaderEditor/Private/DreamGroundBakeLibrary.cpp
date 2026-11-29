@@ -88,11 +88,8 @@ UStaticMesh* UDreamGroundBakeLibrary::BakeGround(ADreamGround* Ground, const FSt
         UE_LOG(LogDreamGroundBake, Warning, TEXT("Choose an unused /Game package path for bake: %s"), *AssetPath);
         return nullptr;
     }
-    UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Dream/M_DreamGroundBaked.M_DreamGroundBaked"), nullptr, LOAD_NoWarn);
-    if (!Material)
-    {
-        Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamComputeShader/Materials/M_DreamGroundBaked.M_DreamGroundBaked"));
-    }
+    UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/DreamComputeShader/Materials/M_DreamGroundBaked.M_DreamGroundBaked"), nullptr, LOAD_NoWarn);
     if (!Material)
     {
         UE_LOG(LogDreamGroundBake, Error, TEXT("The baked ground material is unavailable."));

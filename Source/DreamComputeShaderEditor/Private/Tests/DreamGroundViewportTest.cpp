@@ -289,7 +289,7 @@ bool FDreamFishPlayCursorTest::RunTest(const FString& Parameters)
         AddError(TEXT("Run FishCursorPIE outside an existing play session."));
         return false;
     }
-    const TCHAR* FishMap = TEXT("/Game/Dream/PipelineLab/L_FishSchool");
+    const TCHAR* FishMap = TEXT("/DreamComputeShader/Examples/PipelineLab/L_FishSchool");
     FRequestPlaySessionParams Request;
     if (FPackageName::DoesPackageExist(FishMap)) Request.GlobalMapOverride = FishMap;
     else Request.GameModeOverride = ADreamCursorGameMode::StaticClass();
