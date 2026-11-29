@@ -87,6 +87,10 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 
 当前接口用明确的前后两个持久状态或工作 Buffer 表达帧之间的计算。例如一阶段读旧状态写新状态，下一阶段把结果发布到渲染所读的 Buffer。同一管线可以保留多份独立实例，每份各自拥有其缓冲与参数。
 
+Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定步长累计推进；没有 CPU 事件订阅或单次读回请求时，宿主把同一帧的多个子步作为一个 RDG 图提交。按下/松开计数在首个子步消费，按住状态传给每个子步。`MaxCatchUpSteps` 限制单帧补步数，超出部分由 `DroppedSimulationSeconds` 记录。`StepSimulation(dt)` 保持“一次显式步进”的语义。
+
+`ADreamGridSurface` 为规则网格提供 `SurfaceOffset` 与 `SurfaceNormal` 两个持久 `texture2d<float4>`。使用相同的固定纹理尺寸，网格顶点数将跟随管线声明。在 init 和 tick 中写入局部位移、局部法线，材质可在同一 GPU 上采样。`CellSize` 须与求解器使用的厘米尺度一致。自定义宿主可以在 `BindSimulationResources` 给任意事件提供所需的外部纹理。
+
 ## 检查与执行计划
 
 ```powershell

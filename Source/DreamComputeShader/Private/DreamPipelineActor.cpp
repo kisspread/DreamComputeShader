@@ -176,12 +176,12 @@ bool ADreamPipelineActor::Load(bool bReset)
     FDreamPipelinePlan Candidate;
     FString Error;
     if (!DreamPipelineLanguage::CompileFile(SourcePath(PipelineFile), Candidate, Error)) return Fail(Error);
-    if (!bReset && GPU.GetPlan() && GPU.GetPlan()->ProgramHash == Candidate.ProgramHash && LastSource == PipelineFile)
+    if (!bReset && !bNeedsInitialization && GPU.GetPlan() && GPU.GetPlan()->ProgramHash == Candidate.ProgramHash && LastSource == PipelineFile)
     {
         LastError.Reset();
         return true;
     }
-    const bool bNewState = !GPU.GetPlan() || bReset;
+    const bool bNewState = !GPU.GetPlan() || bReset || bNeedsInitialization;
     const bool bRebindActions = bNewState || Candidate.Actions != GPU.GetPlan()->Actions;
     if (bReset)
     {
@@ -201,12 +201,15 @@ bool ADreamPipelineActor::Load(bool bReset)
     bFullUpdate = bForceOutputRefresh = true;
     if (bNewState)
     {
+        bNeedsInitialization = true;
+        StepRemainder = DroppedSimulationSeconds = 0;
         Samples.Reset();
         Tangents.Reset();
         LastOccupiedEnd=0;
         PreviousParameters.Reset();
         auto I = MakeInvocation(TEXT("init"));
         if (!ExecuteWithEvents(I, Error)) return Fail(Error);
+        bNeedsInitialization = false;
     }
     return UpdateInputs(true);
 }
@@ -265,6 +268,7 @@ bool ADreamPipelineActor::RequestNextEvents(FName Channel)
 bool ADreamPipelineActor::ExecuteWithEvents(FDreamPipelineInvocation& I, FString& Error)
 {
     const auto& Plan=*GPU.GetPlan();
+    if (!BindSimulationResources(Plan, I, Error)) return false;
     for (const auto& E : Plan.EventOutputs)
     {
         if (!OnGPUEvent.IsBound() && !RequestedEvents.Contains(E.Name)) continue;
@@ -380,7 +384,7 @@ void ADreamPipelineActor::PublishOutputs(const FDreamPipelineInvocation& I)
 bool ADreamPipelineActor::UpdateInputs(bool bFull)
 {
     const FDreamPipelinePlan* P = GPU.GetPlan();
-    if (!P) return ReloadPipeline();
+    if (!P || bNeedsInitialization) return ReloadPipeline();
     bFull |= bFullUpdate;
     auto I = MakeInvocation(TEXT("changed"));
     for (const auto& Pair : I.Scalars)
@@ -570,10 +574,8 @@ void ADreamPipelineActor::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-bool ADreamPipelineActor::StepSimulation(float DeltaSeconds)
+FDreamPipelineInvocation ADreamPipelineActor::MakeTickInvocation(float DeltaSeconds)
 {
-    const auto* P = GPU.GetPlan();
-    if (!P && !ReloadPipeline()) return false;
     auto I = MakeInvocation(TEXT("tick"));
     BindCursorRay(I, *this);
     RefreshActionPlayer();
@@ -587,10 +589,56 @@ bool ADreamPipelineActor::StepSimulation(float DeltaSeconds)
         }
     }
     if (GPU.GetPlan()->FindParam(TEXT("DeltaTime"))) I.Scalars.Add(TEXT("DeltaTime"), FMath::Max(0.f, DeltaSeconds));
+    return I;
+}
+
+bool ADreamPipelineActor::StepSimulation(float DeltaSeconds)
+{
+    if ((!GPU.GetPlan() || bNeedsInitialization) && !ReloadPipeline()) return false;
+    auto I = MakeTickInvocation(DeltaSeconds);
     FString Error;
     if (!ExecuteWithEvents(I,Error)) return Fail(Error);
     PendingButtonEvents.Reset();
     PublishOutputs(I);
+    return true;
+}
+
+bool ADreamPipelineActor::AdvanceSimulation(float ElapsedSeconds)
+{
+    if (!FMath::IsFinite(ElapsedSeconds) || ElapsedSeconds<0) return Fail(TEXT("Expected a finite, nonnegative frame delta."));
+    if (FixedStepHz<=0) { StepRemainder=0; return StepSimulation(ElapsedSeconds); }
+    if ((!GPU.GetPlan() || bNeedsInitialization) && !ReloadPipeline()) return false;
+    const double Step=1.0/FMath::Clamp(FixedStepHz,1,480);
+    const double Total=StepRemainder+ElapsedSeconds;
+    const double Due=FMath::FloorToDouble(Total/Step+1.e-6);
+    const int32 Steps=int32(FMath::Min(Due,double(FMath::Clamp(MaxCatchUpSteps,1,32))));
+    const double Fraction=FMath::Max(0.,Total-Due*Step);
+    DroppedSimulationSeconds+=(Due-Steps)*Step;
+    StepRemainder=Fraction+Steps*Step;
+    if (!Steps) return true;
+    // Event subscriptions and one-shot snapshots preserve their individual submission boundaries.
+    if (Steps==1 || OnGPUEvent.IsBound() || !RequestedEvents.IsEmpty())
+    {
+        for (int32 I=0; I<Steps; ++I)
+        {
+            if (!StepSimulation(float(Step))) return false;
+            StepRemainder=Fraction+(Steps-I-1)*Step;
+        }
+        return true;
+    }
+    auto First=MakeTickInvocation(float(Step));
+    FString Error;
+    if (!BindSimulationResources(*GPU.GetPlan(), First, Error)) return Fail(Error);
+    TArray<FDreamPipelineInvocation> Batch;
+    Batch.Reserve(Steps);
+    Batch.Add(First);
+    if (ActionPlayer.IsValid()) for (const auto& Action:GPU.GetPlan()->Actions)
+        if (Action.Mode!=EDreamButtonMode::Held) First.Scalars.FindChecked(Action.Name)=0;
+    for (int32 I=1; I<Steps; ++I) Batch.Add(First);
+    if (!GPU.ExecuteBatch(MoveTemp(Batch),Error)) return Fail(Error);
+    PendingButtonEvents.Reset();
+    StepRemainder=Fraction;
+    PublishOutputs(First);
     return true;
 }
 
@@ -609,7 +657,7 @@ void ADreamPipelineActor::Tick(float DeltaSeconds)
         UpdateInputs();
         if (!bRunSimulation) RefreshActionPlayer();
         if (bRunSimulation && P->Passes.ContainsByPredicate([](const FDreamPassDecl& Pass){ return Pass.Trigger == TEXT("tick"); }))
-            StepSimulation(DeltaSeconds);
+            AdvanceSimulation(DeltaSeconds);
     }
 }
 

@@ -23,10 +23,10 @@ bool FDreamButtonActionTest::RunTest(const FString&)
         action Change = pressed(C, Gamepad_FaceButton_Left);
         action Lift = released(C);
         action Boost = held(LeftShift, Gamepad_RightShoulder);
-        state Results : buffer<uint>(capacity=3);
+        state Results : buffer<uint>(capacity=5);
         hlslfun Sample {
-            threads=(1,1,1); param P:uint; param R:uint; param H:uint; write Out:buffer<uint>;
-            hlsl="""Out[0]=P; Out[1]=R; Out[2]=H;""";
+            threads=(1,1,1); param P:uint; param R:uint; param H:uint; readwrite Out:buffer<uint>;
+            hlsl="""Out[0]=P; Out[1]=R; Out[2]=H; Out[3]+=P; Out[4]+=H;""";
         }
         on tick { pass Poll {run=Sample; over=one; P=Change; R=Lift; H=Boost; Out=Results;} }
     })DCS");
@@ -62,7 +62,7 @@ bool FDreamButtonActionTest::RunTest(const FString&)
         {
             if (!TestTrue(TEXT("GPU probe advanced"), Probe->StepSimulation(0.016f))) return;
             const auto Values = Probe->InspectIntegers(TEXT("Results"));
-            TestTrue(Label, Values == TArray<int32>({Press, Release, Hold}));
+            TestTrue(Label, Values.Num()==5 && Values[0]==Press && Values[1]==Release && Values[2]==Hold);
         };
         if (Stage == 0)
         {
@@ -88,9 +88,21 @@ bool FDreamButtonActionTest::RunTest(const FString&)
             if (!TestTrue(TEXT("Hot-rebind C to E"), FFileHelper::SaveStringToFile(Rebound, *File) && Probe->ReloadPipeline())) return true;
             Tap(EKeys::C); Tap(EKeys::E); Tap(EKeys::E);
         }
-        else
+        else if (Stage==3)
         {
             Check(TEXT("New binding fires twice, old press binding is detached"), 2, 1, 0);
+            Tap(EKeys::E); Tap(EKeys::E); Send(EKeys::LeftShift, IE_Pressed);
+        }
+        else
+        {
+            Probe->FixedStepHz=60;
+            const auto Before=Probe->InspectIntegers(TEXT("Results"));
+            if (!TestTrue(TEXT("One frame batches four fixed steps"),Probe->AdvanceSimulation(1.f/15))) return true;
+            const auto After=Probe->InspectIntegers(TEXT("Results"));
+            Send(EKeys::LeftShift,IE_Released);
+            TestTrue(TEXT("Two edges consumed once; the held button applies on all four steps"),Before.Num()==5 && After.Num()==5 &&
+                After[0]==0 && After[3]-Before[3]==2 && After[4]-Before[4]==4);
+            Probe->Destroy();
             return true;
         }
         ++Stage;

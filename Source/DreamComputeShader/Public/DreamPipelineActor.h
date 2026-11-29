@@ -58,6 +58,14 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Pipeline")
     bool bRunSimulation = true;
 
+    /** Zero forwards frame delta. A positive rate accumulates elapsed time into fixed solver steps. */
+    UPROPERTY(EditAnywhere, Category="Pipeline|Clock", meta=(ClampMin="0", ClampMax="480"))
+    int32 FixedStepHz = 0;
+    UPROPERTY(EditAnywhere, Category="Pipeline|Clock", meta=(ClampMin="1", ClampMax="32"))
+    int32 MaxCatchUpSteps = 8;
+    UPROPERTY(VisibleAnywhere, Transient, Category="Pipeline|Clock")
+    double DroppedSimulationSeconds = 0;
+
     UPROPERTY(VisibleAnywhere, Transient, BlueprintReadOnly, Category="Pipeline")
     FString LastError;
 
@@ -79,6 +87,7 @@ public:
     UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Reset GPU state and rebuild")) void ReinitializePipeline() { ResetPipeline(); }
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool UpdateInputs(bool bFull = false);
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool StepSimulation(float DeltaSeconds);
+    UFUNCTION(BlueprintCallable, Category="Pipeline") bool AdvanceSimulation(float ElapsedSeconds);
     UFUNCTION(BlueprintCallable, Category="Pipeline") FString DumpPlan() const;
     UFUNCTION(BlueprintCallable, Category="Pipeline|Inspection") TArray<float> InspectFloats(FName Resource) const;
     UFUNCTION(BlueprintCallable, Category="Pipeline|Inspection") TArray<int32> InspectIntegers(FName Resource) const;
@@ -92,8 +101,11 @@ public:
 #endif
 
 protected:
+    void InvalidateSceneInputs() { bFullUpdate = true; }
     /** Populate project-defined named uploads and dirty spans before a changed graph executes. */
     virtual bool GatherSceneInputs(const FDreamPipelinePlan&, FDreamPipelineInvocation&, bool bFull, FString& Error) { return true; }
+    /** Bind host-owned resources before init, tick and changed work, including fixed-step batches. */
+    virtual bool BindSimulationResources(const FDreamPipelinePlan&, FDreamPipelineInvocation&, FString& Error) { return true; }
 
 private:
     UPROPERTY(Transient, DuplicateTransient, NonTransactional) TArray<TObjectPtr<UDreamInstanceComponent>> DrawComponents;
@@ -120,8 +132,11 @@ private:
     double NextReloadTime = 0;
     bool bForceOutputRefresh = true;
     bool bFullUpdate = true;
+    bool bNeedsInitialization = true;
     uint64 OutputGeneration = 0;
     TSet<FName> RequestedEvents;
+    double StepRemainder = 0;
+    FDreamPipelineInvocation MakeTickInvocation(float DeltaSeconds);
     bool Load(bool bReset);
     void BindOutputs();
     void PublishOutputs(const FDreamPipelineInvocation& I);
