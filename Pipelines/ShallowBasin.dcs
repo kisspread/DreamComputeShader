@@ -1,0 +1,58 @@
+// A 6.4 m closed flume. The regular surface mesh places its 64 x 64 vertices at cell centres.
+pipeline ShallowBasin {
+    param DeltaTime:float=0.016666667;
+    param HitU:float=0.30;
+    param HitV:float=0.48;
+    param PulseSerial:uint=0;
+    param PaddleSpeed:float=112;
+    // Water.xyzw = depth in cm, discharge X/Y in cm^2/s, bed elevation in cm. Depth -1 denotes solid.
+    state Water:buffer<float4>(capacity=4096);
+    state LastPulse:buffer<uint>(capacity=1);
+    state SurfaceOffset:texture2d<float4>(size=(64,64));
+    state SurfaceNormal:texture2d<float4>(size=(64,64));
+    temp Controls:buffer<float4>(capacity=1);
+    temp HalfStep:buffer<float4>(capacity=4096);
+
+    hlslfun Fill {
+        write Next:buffer<float4>;
+        source=file("ShallowBasin.hlsl"); entry=FillStillWater;
+    }
+    hlslfun Arm {
+        threads=(1,1,1); param Serial:uint; write Seen:buffer<uint>;
+        hlsl="""Seen[0]=Serial;""";
+    }
+    hlslfun Latch {
+        threads=(1,1,1);
+        param Dt:float; param U:float; param V:float; param Serial:uint; param Speed:float;
+        readwrite Seen:buffer<uint>; write Out:buffer<float4>;
+        hlsl="""
+            float kick=Seen[0]!=Serial ? clamp(Speed,0.0,160.0) : 0;
+            Seen[0]=Serial;
+            Out[0]=float4(0.5*clamp(Dt,0.0,1.0/60.0),saturate(U)*63.0,saturate(V)*63.0,kick);
+        """;
+    }
+    hlslfun Paddle {
+        read Control:buffer<float4>; readwrite Current:buffer<float4>;
+        source=file("ShallowBasin.hlsl"); entry=KickWater;
+    }
+    hlslfun Advance {
+        read Control:buffer<float4>; read Previous:buffer<float4>; write Next:buffer<float4>;
+        source=file("ShallowBasin.hlsl"); entry=AdvanceWater;
+    }
+    hlslfun Display {
+        read Previous:buffer<float4>; write Offset:texture2d<float4>; write Normal:texture2d<float4>;
+        source=file("ShallowBasin.hlsl"); entry=WriteWaterSurface;
+    }
+    on init {
+        pass FillBasin {run=Fill; over=fixed(64,64,1); Next=Water;}
+        pass RememberInput {run=Arm; over=one; Seen=LastPulse; Serial=PulseSerial;}
+        pass StillSurface {run=Display; over=fixed(64,64,1); Previous=Water; Offset=SurfaceOffset; Normal=SurfaceNormal;}
+    }
+    on tick {
+        pass ReadPaddle {run=Latch; over=one; Dt=DeltaTime; U=HitU; V=HitV; Serial=PulseSerial; Speed=PaddleSpeed; Seen=LastPulse; Out=Controls;}
+        pass Disturb {run=Paddle; over=fixed(64,64,1); Control=Controls; Current=Water;}
+        pass FirstHalf {run=Advance; over=fixed(64,64,1); Control=Controls; Previous=Water; Next=HalfStep;}
+        pass SecondHalf {run=Advance; over=fixed(64,64,1); Control=Controls; Previous=HalfStep; Next=Water;}
+        pass Surface {run=Display; over=fixed(64,64,1); Previous=Water; Offset=SurfaceOffset; Normal=SurfaceNormal;}
+    }
+}

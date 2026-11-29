@@ -1,0 +1,52 @@
+// A 3.2 x 2.4 m woven sheet. The material's mesh shares these fixed grid vertices.
+pipeline WindCloth {
+    param DeltaTime : float = 0.016666667;
+    param WindStrength : float = 240;
+    param GustStrength : float = 1100;
+    action Gust = held(SpaceBar, Gamepad_RightShoulder);
+
+    state Particles : buffer<float4>(capacity=825);
+    state Motion : buffer<float4>(capacity=825);
+    state SurfaceOffset : texture2d<float4>(size=(33,25));
+    state SurfaceNormal : texture2d<float4>(size=(33,25));
+    temp A : buffer<float4>(capacity=825);
+    temp B : buffer<float4>(capacity=825);
+
+    hlslfun Start {
+        write Positions : buffer<float4>; write Velocities : buffer<float4>;
+        source=file("SailPBD.hlsl"); entry=PinToRail;
+    }
+    hlslfun Predict {
+        read SourcePositions : buffer<float4>; read LastMotion : buffer<float4>;
+        write Candidate : buffer<float4>; param Dt:float; param Wind:float; param GustForce:float; param GustHeld:uint;
+        source=file("SailPBD.hlsl"); entry=AdvanceCloth;
+    }
+    hlslfun Project {
+        read SourcePositions : buffer<float4>; write Candidate : buffer<float4>; param Dt:float;
+        source=file("SailPBD.hlsl"); entry=ProjectCloth;
+    }
+    hlslfun Accept {
+        read SourcePositions : buffer<float4>; readwrite Positions : buffer<float4>;
+        readwrite Velocities : buffer<float4>; param Dt:float;
+        source=file("SailPBD.hlsl"); entry=AcceptCloth;
+    }
+    hlslfun Display {
+        read SourcePositions : buffer<float4>;
+        write Displacement : texture2d<float4>; write SurfaceBasis : texture2d<float4>;
+        source=file("SailPBD.hlsl"); entry=DrawCloth;
+    }
+    on init {
+        pass Hang {run=Start; over=elements(Particles); Positions=Particles; Velocities=Motion;}
+        pass FirstSurface {run=Display; over=elements(Particles); SourcePositions=Particles; Displacement=SurfaceOffset; SurfaceBasis=SurfaceNormal;}
+    }
+    on tick {
+        pass Integrate {run=Predict; over=elements(Particles); SourcePositions=Particles; LastMotion=Motion; Candidate=A; Dt=DeltaTime; Wind=WindStrength; GustForce=GustStrength; GustHeld=Gust;}
+        // Each tiled dispatch performs three Jacobi sweeps with a six-cell halo.
+        pass Relax1 {run=Project; over=elements(SurfaceOffset); SourcePositions=A; Candidate=B; Dt=DeltaTime;}
+        pass Relax2 {run=Project; over=elements(SurfaceOffset); SourcePositions=B; Candidate=A; Dt=DeltaTime;}
+        pass Relax3 {run=Project; over=elements(SurfaceOffset); SourcePositions=A; Candidate=B; Dt=DeltaTime;}
+        pass Relax4 {run=Project; over=elements(SurfaceOffset); SourcePositions=B; Candidate=A; Dt=DeltaTime;}
+        pass VelocityUpdate {run=Accept; over=elements(Particles); SourcePositions=A; Positions=Particles; Velocities=Motion; Dt=DeltaTime;}
+        pass MaterialFields {run=Display; over=elements(Particles); SourcePositions=Particles; Displacement=SurfaceOffset; SurfaceBasis=SurfaceNormal;}
+    }
+}
