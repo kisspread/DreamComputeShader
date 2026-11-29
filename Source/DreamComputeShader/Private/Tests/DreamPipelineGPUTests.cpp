@@ -7,6 +7,49 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamBufferDimensions, "DreamComputeShader.DCS.GPU.LogicalDimensions",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamBufferDimensions::RunTest(const FString&)
+{
+    const FString Source=TEXT(R"DCS(pipeline Bounds {
+        input In : buffer<uint4>(capacity=73);
+        state Data : buffer<float4>(capacity=10000);
+        temp Work : buffer<float>(capacity=17);
+        state Count : counter(of=Data);
+        state Observed : buffer<uint4>(capacity=1);
+        hlslfun Init {threads=(1,1,1); write W:buffer<float>; hlsl="""W[0]=0;""";}
+        hlslfun Probe {
+            threads=(1,1,1); read A:buffer<uint4>; readwrite B:buffer<float4>; read W:buffer<float>;
+            readwrite N:counter; write Out:buffer<uint4>;
+            hlsl="""uint4 sizes; uint stride;
+                A.GetDimensions(sizes.x,stride); B.GetDimensions(sizes.y,stride);
+                W.GetDimensions(sizes.z,stride); N.GetDimensions(sizes.w,stride);
+                Out[0]=sizes;""";
+        }
+        on tick {
+            pass Seed {run=Init; over=one; W=Work;}
+            pass ReadBounds {run=Probe; over=one; A=In; B=Data; W=Work; N=Count; Out=Observed;}
+        }
+    })DCS");
+    FString Error;
+    FDreamPipelinePlan Plan;
+    FDreamPipelineGPU GPU;
+    FDreamPipelineInvocation Call;
+    Call.Trigger=TEXT("tick");
+    TArray<uint8> Data;
+    if (!DreamPipelineLanguage::CompileText(TEXT("Bounds.dcs"),Source,Plan,Error) ||
+        !GPU.LoadPlan(Plan,Error) || !GPU.Execute(Call,Error) || !GPU.SnapshotSync(TEXT("Observed"),Data,Error))
+    { AddError(Error); return false; }
+    uint32 Sizes[4];
+    if (!TestEqual(TEXT("One result row"),Data.Num(),int32(sizeof(Sizes)))) return false;
+    FMemory::Memcpy(Sizes,Data.GetData(),sizeof(Sizes));
+    TestEqual(TEXT("Input SRV capacity"),Sizes[0],73u);
+    TestEqual(TEXT("Persistent structured UAV capacity"),Sizes[1],10000u);
+    TestEqual(TEXT("Transient SRV capacity"),Sizes[2],17u);
+    TestEqual(TEXT("A counter has one addressable element"),Sizes[3],1u);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamGPUCountDispatch, "DreamComputeShader.DCS.GPU.CountAndState",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter |
                                      EAutomationTestFlags::NonNullRHI)

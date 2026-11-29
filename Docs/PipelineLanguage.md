@@ -63,6 +63,8 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 
 ## hlslfun 与资源绑定
 
+结构化 Buffer 在 HLSL 中调用 `GetDimensions(count, stride)` 时返回声明的容量和字节步长。该容量同样约束可写视图，计数器具有一个可寻址元素。河市示例据此在满员时拒绝新增村民。
+
 - `read` 声明只读资源，`write` 声明写入，`readwrite` 声明同一道 pass 对同一资源的读写。重复绑定同一资源时仅允许全为只读。
 - `param` 声明标量。每道 pass 都必须显式绑定内核的全部端口；参数名、Buffer 类型、纹理维度和元素类型在绑定阶段校验。
 - 内嵌正文用 `threads=(X,Y,Z);` 配置单组布局。各维度须为正整数，Win64 D3D12 每组乘积最多 1024，Z 至多 64。当前维度组合的硬件支持由实际编译后端决定。

@@ -940,10 +940,12 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                             Buf = Graph.RegisterExternalBuffer(*Cached);
                         else
                         {
-                            auto Desc = FRDGBufferDesc::CreateStructuredDesc(R.Stride, R.Capacity);
-                            Buf = Graph.CreateBuffer(Desc, TEXT("Dcs.Buffer"));
-                            if (Persist)
-                                Storage.Buffers.Add(R.Name, Graph.ConvertToExternalBuffer(Buf));
+                            const auto Desc = FRDGBufferDesc::CreateStructuredDesc(R.Stride, R.Capacity);
+                            // UE 5.7's structured UAV covers the full pooled buffer. Use an exact
+                            // element count so HLSL GetDimensions agrees with the declared capacity.
+                            auto Exact = AllocatePooledBuffer(Desc, TEXT("Dcs.Buffer"), ERDGPooledBufferAlignment::None);
+                            Buf = Graph.RegisterExternalBuffer(Exact);
+                            if (Persist) Storage.Buffers.Add(R.Name, MoveTemp(Exact));
                             AddClearUAVPass(Graph, Graph.CreateUAV(Buf), 0u);
                         }
                         Resources.Buf.Add(R.Name, Buf);
