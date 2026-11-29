@@ -1,0 +1,137 @@
+// Captured terrain and conserved flow use centimetres, seconds and cell-centred data.
+pipeline Watershed {
+    param DeltaTime:float=0.016666667;
+    param InitialLevel:float=-100000; param UseSavedInitial:uint=0;
+    param SourceA:uint=1; param SourceB:uint=0; param Drain:uint=0; param Outlet:uint=0;
+    param SourceAU:float=0.08900524; param SourceAV:float=0.39370079; param SourceRateA:float=100;
+    param SourceBU:float=0.30104712; param SourceBV:float=0.79527559; param SourceRateB:float=75;
+    param DrainU:float=0.85340314; param DrainV:float=0.46850394; param DrainRate:float=140;
+    param StageEnabled:uint=0; param TargetStage:float=0;
+    param TapU:float=0.5; param TapV:float=0.5; param TapDepth:float=35; param TapSerial:uint=0;
+    param DenseMode:uint=0;
+    param EmitterCount:uint=0;
+
+    input Bed:buffer<float>(capacity=24576);
+    input SourceRecords:buffer<float4>(capacity=32);
+    input SavedWater:buffer<float4>(capacity=24576);
+    input SavedMemory:buffer<float4>(capacity=24576);
+    // Water = depth, discharge X/Y, transported foam concentration.
+    state Water:buffer<float4>(capacity=24576);
+    // Memory = bank wetness, cumulative source, cumulative drain/outfall, thin-film removal (depth in cm).
+    state Memory:buffer<float4>(capacity=24576);
+    state Activity:buffer<uint>(capacity=384);
+    state TileList:buffer<uint>(capacity=384);
+    state TileCount:counter(of=TileList);
+    state LastTap:buffer<uint>(capacity=1);
+    temp Settings:buffer<float4>(capacity=6);
+    temp Half:buffer<float4>(capacity=24576);
+    state SurfaceOffset:texture2d<float4>(size=(192,128));
+    state SurfaceNormal:texture2d<float4>(size=(192,128));
+    state FlowWet:texture2d<float4>(size=(192,128));
+
+    hlslfun Fill {
+        read Ground:buffer<float>; read Saved:buffer<float4>; read SavedHistory:buffer<float4>;
+        write Current:buffer<float4>; write History:buffer<float4>;
+        param Level:float; param FromSave:uint;
+        source=file("Watershed.hlsl"); entry=FillWater;
+    }
+    hlslfun RestoreSnapshot {
+        read Saved:buffer<float4>; read SavedHistory:buffer<float4>;
+        write Current:buffer<float4>; write History:buffer<float4>;
+        source=file("Watershed.hlsl"); entry=RestoreWater;
+    }
+    hlslfun Arm {
+        threads=(1,1,1); param Serial:uint; write Seen:buffer<uint>;
+        hlsl="""Seen[0]=Serial;""";
+    }
+    hlslfun Commands {
+        threads=(1,1,1); param Dt:float; param All:uint; param OpenEast:uint; param EmitterN:uint;
+        param A:uint; param AU:float; param AV:float; param ARate:float;
+        param B:uint; param BU:float; param BV:float; param BRate:float;
+        param Pump:uint; param DU:float; param DV:float; param DRate:float;
+        param Stage:uint; param Target:float;
+        param U:float; param V:float; param Depth:float; param Serial:uint;
+        readwrite Seen:buffer<uint>; write Control:buffer<float4>; write N:counter;
+        hlsl="""
+            float2 last=float2(191,127);
+            Control[0]=float4(clamp(Dt,0,1./60.),All!=0u,OpenEast!=0u,Stage!=0u);
+            Control[1]=float4(saturate(float2(AU,AV))*last,4.5,A!=0u ? clamp(ARate,0,400) : 0);
+            Control[2]=float4(saturate(float2(BU,BV))*last,3.5,B!=0u ? clamp(BRate,0,400) : 0);
+            Control[3]=float4(saturate(float2(DU,DV))*last,6.0,Pump!=0u ? clamp(DRate,0,600) : 0);
+            Control[4]=float4(saturate(float2(U,V))*last,3.5,Seen[0]!=Serial ? clamp(Depth,-180,180) : 0);
+            Control[5]=float4(Target,min(EmitterN,16u),0,0);
+            Seen[0]=Serial; N[0]=0;
+        """;
+    }
+    hlslfun Compact {
+        read Emitters:buffer<float4>;
+        read Active:buffer<uint>; read Control:buffer<float4>;
+        write Listed:buffer<uint>; readwrite N:counter;
+        source=file("Watershed.hlsl"); entry=CompactTiles;
+    }
+    hlslfun Force {
+        read Emitters:buffer<float4>;
+        read TileIds:buffer<uint>; read Ground:buffer<float>; read Control:buffer<float4>;
+        readwrite Current:buffer<float4>; readwrite History:buffer<float4>;
+        source=file("Watershed.hlsl"); entry=InjectWater;
+    }
+    hlslfun Integrate {
+        read TileIds:buffer<uint>; read Ground:buffer<float>; read Control:buffer<float4>;
+        read Previous:buffer<float4>; write Next:buffer<float4>; readwrite History:buffer<float4>;
+        source=file("Watershed.hlsl"); entry=AdvanceWater;
+    }
+    hlslfun Publish {
+        read TileIds:buffer<uint>; read Ground:buffer<float>; read Previous:buffer<float4>; read Control:buffer<float4>;
+        readwrite History:buffer<float4>; write ActiveOut:buffer<uint>;
+        write Displace:texture2d<float4>; write Basis:texture2d<float4>; write Flow:texture2d<float4>;
+        source=file("Watershed.hlsl"); entry=PublishTile;
+    }
+    hlslfun RebuildSurface {
+        read Previous:buffer<float4>; read StoredHistory:buffer<float4>; read Ground:buffer<float>;
+        write ActiveOut:buffer<uint>; write Displace:texture2d<float4>; write Basis:texture2d<float4>; write Flow:texture2d<float4>;
+        source=file("Watershed.hlsl"); entry=RebuildAll;
+    }
+
+    on init {
+        pass Seed {run=Fill; over=fixed(192,128,1); Ground=Bed; Saved=SavedWater; SavedHistory=SavedMemory;
+            Current=Water; History=Memory; Level=InitialLevel; FromSave=UseSavedInitial;}
+        pass ArmTap {run=Arm; over=one; Seen=LastTap; Serial=TapSerial;}
+        pass SeedFields {run=RebuildSurface; over=fixed(192,128,1); Ground=Bed; Previous=Water; StoredHistory=Memory;
+            ActiveOut=Activity; Displace=SurfaceOffset; Basis=SurfaceNormal; Flow=FlowWet;}
+        pass SeedControls {run=Commands; over=one; EmitterN=EmitterCount; Dt=DeltaTime; All=DenseMode; OpenEast=Outlet;
+            A=SourceA; AU=SourceAU; AV=SourceAV; ARate=SourceRateA;
+            B=SourceB; BU=SourceBU; BV=SourceBV; BRate=SourceRateB;
+            Pump=Drain; DU=DrainU; DV=DrainV; DRate=DrainRate; Stage=StageEnabled; Target=TargetStage;
+            U=TapU; V=TapV; Depth=TapDepth; Serial=TapSerial; Seen=LastTap; Control=Settings; N=TileCount;}
+        pass SeedIndex {run=Compact; over=elements(Activity); Emitters=SourceRecords; Active=Activity; Control=Settings; Listed=TileList; N=TileCount;}
+    }
+    on changed(Bed) {
+        pass ChangedRelief {run=RebuildSurface; over=fixed(192,128,1); Ground=Bed; Previous=Water; StoredHistory=Memory;
+            ActiveOut=Activity; Displace=SurfaceOffset; Basis=SurfaceNormal; Flow=FlowWet;}
+    }
+    on restore {
+        pass LoadImage {run=RestoreSnapshot; over=fixed(192,128,1); Saved=SavedWater; SavedHistory=SavedMemory; Current=Water; History=Memory;}
+        pass ResumeTap {run=Arm; over=one; Seen=LastTap; Serial=TapSerial;}
+        pass RestoreFields {run=RebuildSurface; over=fixed(192,128,1); Ground=Bed; Previous=Water; StoredHistory=Memory;
+            ActiveOut=Activity; Displace=SurfaceOffset; Basis=SurfaceNormal; Flow=FlowWet;}
+        pass RestoredControls {run=Commands; over=one; EmitterN=EmitterCount; Dt=DeltaTime; All=DenseMode; OpenEast=Outlet;
+            A=SourceA; AU=SourceAU; AV=SourceAV; ARate=SourceRateA;
+            B=SourceB; BU=SourceBU; BV=SourceBV; BRate=SourceRateB;
+            Pump=Drain; DU=DrainU; DV=DrainV; DRate=DrainRate; Stage=StageEnabled; Target=TargetStage;
+            U=TapU; V=TapV; Depth=TapDepth; Serial=TapSerial; Seen=LastTap; Control=Settings; N=TileCount;}
+        pass RestoredIndex {run=Compact; over=elements(Activity); Emitters=SourceRecords; Active=Activity; Control=Settings; Listed=TileList; N=TileCount;}
+    }
+    on tick {
+        pass ReadControls {run=Commands; over=one; EmitterN=EmitterCount; Dt=DeltaTime; All=DenseMode; OpenEast=Outlet;
+            A=SourceA; AU=SourceAU; AV=SourceAV; ARate=SourceRateA;
+            B=SourceB; BU=SourceBU; BV=SourceBV; BRate=SourceRateB;
+            Pump=Drain; DU=DrainU; DV=DrainV; DRate=DrainRate; Stage=StageEnabled; Target=TargetStage;
+            U=TapU; V=TapV; Depth=TapDepth; Serial=TapSerial; Seen=LastTap; Control=Settings; N=TileCount;}
+        pass ActiveTiles {run=Compact; over=elements(Activity); Emitters=SourceRecords; Active=Activity; Control=Settings; Listed=TileList; N=TileCount;}
+        pass SourcesAndSinks {run=Force; over=groups(TileCount); Emitters=SourceRecords; TileIds=TileList; Ground=Bed; Control=Settings; Current=Water; History=Memory;}
+        pass Predictor {run=Integrate; over=groups(TileCount); TileIds=TileList; Ground=Bed; Control=Settings; Previous=Water; Next=Half; History=Memory;}
+        pass Corrector {run=Integrate; over=groups(TileCount); TileIds=TileList; Ground=Bed; Control=Settings; Previous=Half; Next=Water; History=Memory;}
+        pass BankAndSurface {run=Publish; over=groups(TileCount); TileIds=TileList; Ground=Bed; Previous=Water; Control=Settings;
+            History=Memory; ActiveOut=Activity; Displace=SurfaceOffset; Basis=SurfaceNormal; Flow=FlowWet;}
+    }
+}
