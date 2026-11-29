@@ -814,6 +814,26 @@ class FParser
     {
         const FName OutputName = Unique(Symbols);
         Expect(TEXT("="));
+        if (Accept(TEXT("triangle_mesh")))
+        {
+            FDreamTriangleMeshOutputDecl Mesh;
+            Mesh.Name = OutputName;
+            Mesh.Span = S;
+            Expect(TEXT("("));
+            Mesh.Material = Name();
+            Expect(TEXT(","));
+            Mesh.Positions = Name();
+            Expect(TEXT(","));
+            Mesh.Normals = Name();
+            Expect(TEXT(","));
+            Mesh.Indices = Name();
+            Expect(TEXT(","));
+            Mesh.IndexCount = Name();
+            Expect(TEXT(")"));
+            Expect(TEXT(";"));
+            Plan.TriangleMeshOutputs.Add(MoveTemp(Mesh));
+            return;
+        }
         if (Accept(TEXT("events")))
         {
             FDreamEventOutputDecl E;
@@ -834,7 +854,7 @@ class FParser
         }
         if (!Accept(TEXT("instances")))
         {
-            Fail(Token.Span, TEXT("Expected instances(...) or events(...) output"));
+            Fail(Token.Span, TEXT("Expected instances(...), triangle_mesh(...) or events(...) output"));
             return;
         }
         FDreamOutputDecl O;
@@ -1098,6 +1118,34 @@ bool FParser::Validate()
             }
         }
     }
+    for (const auto &Mesh : Plan.TriangleMeshOutputs)
+    {
+        const auto PersistentBuffer = [&](FName Name, const TCHAR* Type)
+        {
+            const auto* R = Plan.FindResource(Name);
+            return R && R->Life == EDreamResourceLife::State && R->Kind == EDreamResourceKind::Buffer &&
+                   R->ElementType == Type ? R : nullptr;
+        };
+        const auto* Positions = PersistentBuffer(Mesh.Positions, TEXT("float4"));
+        const auto* Normals = PersistentBuffer(Mesh.Normals, TEXT("float4"));
+        if (!Positions || !Normals || Positions->Capacity != Normals->Capacity)
+        {
+            Fail(Mesh.Span, TEXT("triangle_mesh() positions and normals require equal-capacity persistent buffer<float4> streams"));
+            return false;
+        }
+        if (!PersistentBuffer(Mesh.Indices, TEXT("uint")))
+        {
+            Fail(Mesh.Span, TEXT("triangle_mesh() indices require a persistent buffer<uint>"));
+            return false;
+        }
+        const auto* Count = Plan.FindResource(Mesh.IndexCount);
+        if (!Count || Count->Life != EDreamResourceLife::State || Count->Kind != EDreamResourceKind::Counter ||
+            Count->CounterFor != Mesh.Indices)
+        {
+            Fail(Mesh.Span, TEXT("triangle_mesh() index count must be a persistent counter attached to the index buffer"));
+            return false;
+        }
+    }
     for (const auto &O : Plan.EventOutputs)
     {
         const auto *Data = Plan.FindResource(O.Buffer);
@@ -1222,6 +1270,10 @@ FString FDreamPipelinePlan::Dump() const
         Out += FString::Printf(TEXT("  output %s = instances(%s, %s%s%s)\n"), *O.Name.ToString(), *O.Mesh.ToString(),
             *O.Instances.ToString(), O.Count.IsNone() ? TEXT("") : *FString(TEXT(", ") + O.Count.ToString()),
             O.RowsPerSite == 1 ? TEXT("") : *FString::Printf(TEXT(", per_site=%d"), O.RowsPerSite));
+    for (const auto &Mesh : TriangleMeshOutputs)
+        Out += FString::Printf(TEXT("  output %s = triangle_mesh(%s, %s, %s, %s, %s)\n"),
+            *Mesh.Name.ToString(), *Mesh.Material.ToString(), *Mesh.Positions.ToString(), *Mesh.Normals.ToString(),
+            *Mesh.Indices.ToString(), *Mesh.IndexCount.ToString());
     for (const auto &O : EventOutputs)
         Out += FString::Printf(TEXT("  output %s = events(%s, %s, limit=%d)\n"), *O.Name.ToString(), *O.Buffer.ToString(),
                                *O.Count.ToString(), O.Limit);

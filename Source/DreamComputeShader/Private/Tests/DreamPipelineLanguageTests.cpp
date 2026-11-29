@@ -157,6 +157,53 @@ bool FDreamPipelineBadProgramTest::RunTest(const FString &)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTriangleMeshLanguageTest, "DreamComputeShader.Language.TriangleMesh",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamTriangleMeshLanguageTest::RunTest(const FString&)
+{
+    const FString Resources = TEXT(R"DCS(pipeline Geometry {
+        state P:buffer<float4>(capacity=4);
+        state N:buffer<float4>(capacity=4);
+        state Faces:buffer<uint>(capacity=6);
+        state Valid:counter(of=Faces);
+        hlslfun Mark {threads=(1,1,1); write Out:buffer<float4>; hlsl="""Out[Index]=0;""";}
+        on tick {pass Update {run=Mark; over=one; Out=P;}}
+    )DCS");
+    const FString Output = TEXT("output Wall=triangle_mesh(Stone,P,N,Faces,Valid);");
+    FDreamPipelinePlan Plan;
+    FString Error;
+    if (!TestTrue(TEXT("Compile persistent geometry resources"), DreamDCSTests::Compile(Resources + TEXT("}"), Plan, Error))) return false;
+    const FString Layout = Plan.LayoutHash;
+    const FString Text = Resources + Output + TEXT("}");
+    if (!TestTrue(TEXT("Bind GPU indexed triangles to a material"), DreamDCSTests::Compile(Text, Plan, Error))) return false;
+    if (!TestEqual(TEXT("One triangle mesh output"), Plan.TriangleMeshOutputs.Num(), 1)) return false;
+    TestEqual(TEXT("Adding a mesh output preserves resident storage"), Plan.LayoutHash, Layout);
+    TestEqual(TEXT("Material slot binding"), Plan.TriangleMeshOutputs[0].Material, FName(TEXT("Stone")));
+    TestTrue(TEXT("Execution plan includes all geometry bindings"),
+        Plan.Dump().Contains(TEXT("output Wall = triangle_mesh(Stone, P, N, Faces, Valid)")));
+    const FString GoodProgram = Plan.ProgramHash;
+    struct FInvalid { const TCHAR* From; const TCHAR* To; const TCHAR* Expected; };
+    const FInvalid Invalid[] = {
+        {TEXT("state P:"), TEXT("temp P:"), TEXT("persistent buffer<float4>")},
+        {TEXT("N:buffer<float4>(capacity=4)"), TEXT("N:buffer<float4>(capacity=3)"), TEXT("equal-capacity")},
+        {TEXT("N:buffer<float4>"), TEXT("N:buffer<float3>"), TEXT("buffer<float4>")},
+        {TEXT("N,Faces,Valid"), TEXT("N,P,Valid"), TEXT("buffer<uint>")},
+        {TEXT("state Faces:"), TEXT("input Faces:"), TEXT("persistent buffer<uint>")},
+        {TEXT("counter(of=Faces)"), TEXT("counter(of=P)"), TEXT("attached to the index buffer")},
+        {TEXT("state Valid:"), TEXT("temp Valid:"), TEXT("persistent counter")},
+        {TEXT("Faces,Valid);"), TEXT("Faces,Missing);"), TEXT("persistent counter")},
+    };
+    for (const auto& Bad : Invalid)
+    {
+        TestFalse(Bad.Expected, DreamDCSTests::Compile(Text.Replace(Bad.From, Bad.To), Plan, Error));
+        TestTrue(TEXT("Source-located triangle output diagnostic"),
+            Error.StartsWith(TEXT("test.dcs:")) && Error.Contains(Bad.Expected));
+        TestEqual(TEXT("An invalid edit retains the last valid plan"), Plan.ProgramHash, GoodProgram);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamPipelineExternalTest, "DreamComputeShader.Language.ExternalSource",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

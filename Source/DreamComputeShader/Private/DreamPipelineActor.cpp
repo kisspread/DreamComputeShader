@@ -1,5 +1,6 @@
 #include "DreamPipelineActor.h"
 #include "DreamInstanceComponent.h"
+#include "DreamTriangleMeshComponent.h"
 #include "Algo/BinarySearch.h"
 #include "Components/InputComponent.h"
 #include "Components/SplineComponent.h"
@@ -322,6 +323,8 @@ void ADreamPipelineActor::BindOutputs()
 {
     const FDreamPipelinePlan* P = GPU.GetPlan();
     if (!P) return;
+    const FVector Extent = LocalBoundsExtent.GetAbs().ComponentMax(FVector(1));
+    const FBox Bounds(-Extent, Extent);
     while (DrawComponents.Num() > P->Outputs.Num())
     {
         if (UDreamInstanceComponent* C = DrawComponents.Pop().Get()) C->DestroyComponent();
@@ -344,10 +347,30 @@ void ADreamPipelineActor::BindOutputs()
         if (!Mesh) Mesh = MeshSlots.FindRef(TEXT("Default"));
         C->SetStaticMesh(Mesh);
         C->SetMaterial(0, MaterialSlots.FindRef(Output.Mesh));
-        const FVector Extent = LocalBoundsExtent.GetAbs().ComponentMax(FVector(1));
         C->SetInstanceSource(GPU.GetRenderState(), Output.Instances, Output.Count,
-            P->FindResource(Output.Instances)->Capacity, FBox(-Extent, Extent));
+            P->FindResource(Output.Instances)->Capacity, Bounds);
         if (!C->IsRegistered()) C->RegisterComponent();
+    }
+    while (TriangleMeshComponents.Num() > P->TriangleMeshOutputs.Num())
+    {
+        if (auto* Component = TriangleMeshComponents.Pop().Get()) Component->DestroyComponent();
+    }
+    TriangleMeshComponents.SetNum(P->TriangleMeshOutputs.Num());
+    for (int32 N = 0; N < P->TriangleMeshOutputs.Num(); ++N)
+    {
+        const auto& Output = P->TriangleMeshOutputs[N];
+        auto& Component = TriangleMeshComponents[N];
+        if (!Component)
+        {
+            Component = NewObject<UDreamTriangleMeshComponent>(this, NAME_None,
+                RF_Transient | RF_TextExportTransient | RF_DuplicateTransient);
+            Component->SetupAttachment(Path);
+            Component->SetMobility(EComponentMobility::Movable);
+        }
+        Component->SetMaterial(0, MaterialSlots.FindRef(Output.Material));
+        Component->SetMeshSource(GPU.GetRenderState(), Output, P->FindResource(Output.Positions)->Capacity,
+            P->FindResource(Output.Indices)->Capacity, Bounds);
+        if (!Component->IsRegistered()) Component->RegisterComponent();
     }
     bForceOutputRefresh = false;
 }

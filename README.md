@@ -1,6 +1,6 @@
 # DreamComputeShader
 
-面向 UE 5.7.3 / Win64 / D3D12 的 GPU 计算管线插件。用独立的 `.dcs` 编排资源、事件、计算阶段和实例输出。计算代码支持内嵌 HLSL 和外部 HLSL 入口。
+面向 UE 5.7.3 / Win64 / D3D12 的 GPU 计算管线插件。用独立的 `.dcs` 编排资源、事件和计算阶段。绘制时可以使用已有网格的实例，也可以把计算生成的顶点、法线和索引直接接入 UE。计算代码支持内嵌 HLSL 和外部 HLSL 入口。
 
 本插件依赖 Compushady 与 UE 内置的 ProceduralMeshComponent。示例需要 Win64 D3D12 SM6。可直接打开 [DreamComputeShaderDemo](https://github.com/kisspread/DreamComputeShaderDemo) 中已配置依赖的工程。
 
@@ -19,6 +19,7 @@
 | `/DreamComputeShader/Examples/PipelineLab/L_RiverMarket` | [Villagers.dcs](Pipelines/Villagers.dcs) · [操作与验证](Docs/RiverMarket.md) | 点选过桥的村民，按 B 关闭主桥，看同一人改走上游桥。N 招募，X 让选中的人离场。 |
 | `/DreamComputeShader/Examples/PipelineLab/L_WeaversWeir` | [浅水](Pipelines/ShallowBasin.dcs) · [布料](Pipelines/WindCloth.dcs) · [操作与验证](Docs/WeaversWeir.md) | 点击洗染池观察水波穿过导流口；按住空格使织物受风、碰到陶球，松手观察回落。1/2/3 切换总览、水池和布料镜头。 |
 | `/DreamComputeShader/Examples/PipelineLab/L_StonewaterReach` | [山溪求解](Pipelines/Watershed.dcs) · [操作与复刻范围](Docs/StonewaterReach.md) | 双泉汇流、岩阶跌水、闸前蓄水和湿滩。按 G 开闸，T / Y 控制水源，R 从干地放水，Tab 检查活跃 tile。 |
+| `/DreamComputeShader/Examples/PipelineLab/L_ArchWorkshop` | [拱墙管线](Pipelines/ArchWorkshop.dcs) · [网格接法与验证](Docs/ArchWorkshop.md) | 按 O 开关石墙拱洞，用左右键移动洞口，从背面看穿墙体。B 让墙身弯曲，V 直接从当前几何测量表面积与体积。 |
 
 ### 试一次源码热更新
 

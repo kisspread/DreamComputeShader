@@ -1,0 +1,85 @@
+// The wall is centered on X=0, its front faces -Y and the street is Z=0 (centimeters).
+pipeline ArchWorkshop {
+    param Opening:uint=1;
+    param Radius:float=130;
+    param ArchCenter:float=0;
+    param Segments:uint=24;
+    param Bow:float=0;
+
+    // Layout = live vertices, live indices, arc segments, open flag.
+    state Layout:buffer<uint4>(capacity=1);
+    state BasePositions:buffer<float4>(capacity=1100);
+    state Positions:buffer<float4>(capacity=1100);
+    state Normals:buffer<float4>(capacity=1100);
+    state Indices:buffer<uint>(capacity=1664);
+    state IndexCount:counter(of=Indices);
+
+    hlslfun Describe {
+        threads=(1,1,1); param Open:uint; param ArcSegments:uint;
+        write Plan:buffer<uint4>; write Count:counter;
+        hlsl="""
+            uint n=clamp(ArcSegments,6u,64u);
+            uint quads=Open!=0 ? 4*n+18 : 6;
+            Plan[0]=uint4(4*quads,6*quads,n,Open!=0);
+            Count[0]=6*quads;
+        """;
+    }
+    hlslfun Carve {
+        read Plan:buffer<uint4>; write RestOut:buffer<float4>; write IndicesOut:buffer<uint>;
+        param Aperture:float; param Midpoint:float;
+        source=file("ArchMasonry.hlsl"); entry=CarveWall;
+    }
+    hlslfun Flex {
+        threads=(64,1,1); read Plan:buffer<uint4>; read Rest:buffer<float4>;
+        param FlexCm:float; write Bent:buffer<float4>;
+        hlsl="""
+            if(Index>=Plan[0].x) return;
+            float4 p=Rest[Index];
+            float x=p.x/560.;
+            p.y+=clamp(FlexCm,-40.,40.)*(1.-x*x);
+            Bent[Index]=p;
+        """;
+    }
+    hlslfun Shade {
+        threads=(64,1,1); read Plan:buffer<uint4>; read Bent:buffer<float4>; read Faces:buffer<uint>;
+        write NormalsOut:buffer<float4>; param Aperture:float;
+        hlsl="""
+            // Each panel owns four hard-edge vertices shared by its two indexed triangles.
+            uint first=Index*6;
+            if(first>=Plan[0].y) return;
+            uint a=Faces[first], b=Faces[first+1], c=Faces[first+2], d=Faces[first+5];
+            if(d==a || d==b || d==c) d=Faces[first+4];
+            float3 n=normalize(cross(Bent[c].xyz-Bent[a].xyz,Bent[b].xyz-Bent[a].xyz));
+            float r=clamp(Aperture,70.,190.);
+            bool open=Plan[0].w!=0;
+            NormalsOut[a]=float4(n,open?(Bent[a].z-155.)/r:8.);
+            NormalsOut[b]=float4(n,open?(Bent[b].z-155.)/r:8.);
+            NormalsOut[c]=float4(n,open?(Bent[c].z-155.)/r:8.);
+            NormalsOut[d]=float4(n,open?(Bent[d].z-155.)/r:8.);
+        """;
+    }
+
+    on changed(Opening,Radius,ArchCenter,Segments) {
+        pass CountGeometry {run=Describe; over=one; Open=Opening; ArcSegments=Segments; Plan=Layout; Count=IndexCount;}
+        pass CutAperture {run=Carve; over=fixed(274,1,1); Plan=Layout; RestOut=BasePositions; IndicesOut=Indices;
+            Aperture=Radius; Midpoint=ArchCenter;}
+    }
+    on changed(Opening,Radius,ArchCenter,Segments,Bow) {
+        pass BendStone {run=Flex; over=elements(Positions); Plan=Layout; Rest=BasePositions; FlexCm=Bow; Bent=Positions;}
+        pass RebuildNormals {run=Shade; over=fixed(274,1,1); Plan=Layout; Bent=Positions; Faces=Indices; NormalsOut=Normals; Aperture=Radius;}
+    }
+    output Wall=triangle_mesh(Stone,Positions,Normals,Indices,IndexCount);
+    // An explicit query can reuse the same published geometry independently of rebuilding it.
+    state Measurements:buffer<float4>(capacity=1);
+    state MeasurementCount:counter(of=Measurements);
+    hlslfun Survey {
+        read Surface:buffer<float4>; read Faces:buffer<uint>; read Used:counter;
+        write Summary:buffer<float4>; write Reports:counter;
+        source=file("ArchMasonry.hlsl"); entry=MeasureWall;
+    }
+    on measure {
+        pass SurveySolid {run=Survey; over=fixed(64,1,1); Surface=Positions; Faces=Indices; Used=IndexCount;
+            Summary=Measurements; Reports=MeasurementCount;}
+    }
+    output SurveyResult=events(Measurements,MeasurementCount,limit=1);
+}

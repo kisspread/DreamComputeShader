@@ -11,6 +11,7 @@ class APlayerController;
 class UStaticMesh;
 class UMaterialInterface;
 class UDreamInstanceComponent;
+class UDreamTriangleMeshComponent;
 
 USTRUCT(BlueprintType)
 struct FDreamSceneEventPacket
@@ -110,6 +111,7 @@ protected:
 
 private:
     UPROPERTY(Transient, DuplicateTransient, NonTransactional) TArray<TObjectPtr<UDreamInstanceComponent>> DrawComponents;
+    UPROPERTY(Transient, DuplicateTransient, NonTransactional) TArray<TObjectPtr<UDreamTriangleMeshComponent>> TriangleMeshComponents;
     FDreamPipelineGPU GPU;
     UPROPERTY(Transient, DuplicateTransient) TObjectPtr<UInputComponent> ActionInput;
     TWeakObjectPtr<APlayerController> ActionPlayer;

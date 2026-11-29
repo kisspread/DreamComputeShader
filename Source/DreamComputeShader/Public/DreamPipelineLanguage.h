@@ -141,6 +141,18 @@ struct FDreamOutputDecl
     FDreamSourceSpan Span;
 };
 
+/** Bind persistent local-space vertex streams and an indexed triangle list to a material slot. */
+struct FDreamTriangleMeshOutputDecl
+{
+    FName Name;
+    FName Material;
+    FName Positions;
+    FName Normals;
+    FName Indices;
+    FName IndexCount; // valid prefix of Indices, measured in indices
+    FDreamSourceSpan Span;
+};
+
 /** Host-requested bounded snapshot of the valid prefix of a persistent event stream. */
 struct FDreamEventOutputDecl
 {
@@ -162,6 +174,7 @@ struct DREAMCOMPUTESHADER_API FDreamPipelinePlan
     TArray<FDreamKernelDecl> Kernels;
     TArray<FDreamPassDecl> Passes;
     TArray<FDreamOutputDecl> Outputs;
+    TArray<FDreamTriangleMeshOutputDecl> TriangleMeshOutputs;
     TArray<FDreamEventOutputDecl> EventOutputs;
     FString LayoutHash;  // resident input/state resource schemas, used to preserve compatible GPU allocations
     FString ProgramHash; // all .dcs / external HLSL inputs

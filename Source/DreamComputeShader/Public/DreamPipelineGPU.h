@@ -6,6 +6,7 @@
 #include "RHIResources.h"
 
 class UTextureRenderTarget2D;
+struct FDreamTriangleMeshBuffers;
 struct FDreamCompiledGraph;
 
 struct FDreamPipelineUpload
@@ -56,6 +57,7 @@ class DREAMCOMPUTESHADER_API FDreamPipelineRenderState
     FBufferRHIRef FindBuffer_RenderThread(FName Name) const;
     FShaderResourceViewRHIRef FindSRV_RenderThread(FName Name) const;
     uint32 GetCapacity_RenderThread(FName Name) const;
+    TSharedPtr<FDreamTriangleMeshBuffers, ESPMode::ThreadSafe> TriangleBuffers_RenderThread(FName Output, int32 VertexCapacity, int32 IndexCapacity);
 
   private:
     TUniquePtr<FDreamGraphStorage> Storage;

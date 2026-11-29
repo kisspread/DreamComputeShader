@@ -1,4 +1,5 @@
 #include "DreamPipelineGPU.h"
+#include "DreamTriangleMeshBuffers.h"
 
 #include "CompushadyTypes.h"
 #include "Containers/Ticker.h"
@@ -305,12 +306,25 @@ struct FDreamGraphStorage
 {
     TMap<FName, TRefCountPtr<FRDGPooledBuffer>> Buffers;
     TMap<FName, TRefCountPtr<IPooledRenderTarget>> Textures;
+    TMap<FName, TSharedPtr<FDreamTriangleMeshBuffers, ESPMode::ThreadSafe>> Meshes;
 };
 
 FDreamPipelineRenderState::FDreamPipelineRenderState() : Storage(MakeUnique<FDreamGraphStorage>())
 {
 }
 FDreamPipelineRenderState::~FDreamPipelineRenderState() = default;
+TSharedPtr<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe> FDreamPipelineRenderState::TriangleBuffers_RenderThread(
+    FName Output,int32 VertexCapacity,int32 IndexCapacity)
+{
+    check(IsInRenderingThread());
+    auto& Mesh=Storage->Meshes.FindOrAdd(Output);
+    if (!Mesh || Mesh->VertexCapacity!=VertexCapacity || Mesh->IndexCapacity!=IndexCapacity)
+    {
+        Mesh=MakeShared<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe>();
+        Mesh->Allocate(VertexCapacity,IndexCapacity);
+    }
+    return Mesh;
+}
 TRefCountPtr<FRDGPooledBuffer> FDreamPipelineRenderState::FindPooled_RenderThread(FName Name) const
 {
     return Storage->Buffers.FindRef(Name);
@@ -914,6 +928,10 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
         {
             FRDGBuilder Graph(Cmd);
             auto& Storage = *StateRef->Storage;
+            for (auto It=Storage.Meshes.CreateIterator();It;++It)
+                if (!P->Plan.TriangleMeshOutputs.ContainsByPredicate([&](const auto& O){return O.Name==It.Key();}))
+                    It.RemoveCurrent();
+            TSet<FName> MeshWrites;
             for (const FSubmission& Item : Batch)
             {
                 const auto& External = Item.External;
@@ -983,6 +1001,26 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                 }
                 for (const auto& W : Item.Work)
                     DreamGraph::RunStage(Graph, Resources, *P, W, Item.Scalars);
+                if (!P->Plan.TriangleMeshOutputs.IsEmpty())
+                {
+                    for (const auto& Upload:Item.Uploads) MeshWrites.Add(Upload.Name);
+                    for (const auto& Work:Item.Work)
+                    {
+                        const auto& Pass=P->Plan.Passes[Work.PassIndex];
+                        for (const auto& Port:P->Plan.FindKernel(Pass.Kernel)->Ports)
+                            if (Port.Access==EDreamPortAccess::Write || Port.Access==EDreamPortAccess::ReadWrite)
+                                MeshWrites.Add(Pass.Bindings.FindChecked(Port.Name));
+                    }
+                    if (&Item==&Batch.Last()) for (const auto& Out:P->Plan.TriangleMeshOutputs)
+                    {
+                        auto Mesh=StateRef->TriangleBuffers_RenderThread(Out.Name,P->Plan.FindResource(Out.Positions)->Capacity,
+                            P->Plan.FindResource(Out.Indices)->Capacity);
+                        if (!Mesh->Matches(Out) || MeshWrites.Contains(Out.Positions) || MeshWrites.Contains(Out.Normals) ||
+                            MeshWrites.Contains(Out.Indices) || MeshWrites.Contains(Out.IndexCount))
+                            Mesh->Publish(Graph,Out,Resources.Buf.FindChecked(Out.Positions),Resources.Buf.FindChecked(Out.Normals),
+                                Resources.Buf.FindChecked(Out.Indices),Resources.Buf.FindChecked(Out.IndexCount));
+                    }
+                }
                 // Snapshot this invocation before later ordered work can overwrite either stream.
                 for (const auto& Event : Item.Events)
                     Event->Enqueue(Graph, Resources);

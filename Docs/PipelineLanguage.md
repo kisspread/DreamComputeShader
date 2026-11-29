@@ -51,11 +51,26 @@ pipeline Offset {
 | `record Agent { float4 Position; float4 Velocity; }` | 命名的 StructuredBuffer 记录。字段为 32 位标量或向量，以声明顺序组成记录。 |
 | `output Stones = instances(MeshSlot, Steps, Count);` | 将持久 `buffer<DreamInstance>` 与可选持久计数绑定到场景适配器的网格槽。缺省计数取 Buffer 容量。 |
 | `output Bricks = instances(BrickMesh, BricksOut, per_site=48);` | 一个输入位置最多拥有 48 个连续实例槽。对位置区间 [2, 5) 的写入会使 GPU Scene 更新实例行 [96, 240)。有计数器时放在 `per_site` 前。默认每位置一行。 |
+| `output Wall = triangle_mesh(Stone, Points, Normals, Indices, IndexCount);` | 用常驻的局部坐标、法线和三角形索引绘制一个材质段。首项为 Actor 的 Material Slots 键，最后一项为 GPU 产生的有效索引数。 |
 | `output Hits = events(HitRecords, HitCount, limit=64);` | 供 CPU 显式请求的限量快照。数据须为持久 Buffer，计数器须为该 Buffer 的持久 `counter(of=HitRecords)`。上限以记录个数计，须在 1 与容量之间。 |
 
 动作名可以直接连到 `hlslfun` 的 `uint` 端口。例如在车间里，`action NextCultivar = pressed(C, Gamepad_FaceButton_Left);` 同时接受键盘 C 与手柄左侧面键。`pressed` 和 `released` 分别累计各绑定键的按下、松开次数。下一次成功的模拟 tick 消费这个计数，两次快速点按可以得到 2。`held` 在任意一个绑定键按住时为 1，全部松开后为 0。按键使用 UE 的数字键名，修改文件即可重新绑定。本地 Play/游戏从第一个本地玩家接收输入。编辑器预览默认提供 0，可在 Actor 的 Parameters 里覆盖动作值做单步调试。
 
 `DreamInstance` 固定为三行 `float4`，共 48 字节。Position.xyz 为位置，Position.w 为可见标记；Rotation 为 xyzw 四元数；Scale.xyz 为缩放。导出阶段和计算阶段共用该 ABI。
+
+### GPU 三角网格
+
+```text
+state Points : buffer<float4>(capacity=4096);
+state Normals : buffer<float4>(capacity=4096);
+state Indices : buffer<uint>(capacity=12288);
+state IndexCount : counter(of=Indices);
+output Wall = triangle_mesh(Stone, Points, Normals, Indices, IndexCount);
+```
+
+把这段声明放在 `pipeline` 内。生成 pass 写入 `Points[i].xyz`（局部厘米）、`Normals[i].xyz`（单位法线）、索引和有效数。每三个连续索引组成一个三角形。位置和法线须具有相同容量，`IndexCount` 须绑定到本输出的索引 Buffer。UE 材质的 UV0 取自 `float2(Points[i].w, Normals[i].w)`。后续 pass 可以直接读这些流，也可以先加工几何，再把结果流接到输出。
+
+在 Actor 的 Material Slots 里为 `Stone` 指定表面材质，设置能覆盖所有生成结果的 Local Bounds Extent，单位为厘米。渲染器按 GPU 计数提交完整三角形，有效数会截到索引容量并向下取 3 的倍数。例如容量为 7、计数为 7 时绘制 2 个三角形。生成器应遵循 UE 的三角形绕序。每个已用顶点都需要写入有效数据；任意索引超出顶点容量时，发布步骤会把该三角形的三个索引全部置零，使之退化。多个 `triangle_mesh` 声明可以共享顶点/法线流，分别绑定各自的索引、计数与材质。兼容布局的重载会保留几何状态，删除输出会移除对应的渲染组件。
 
 C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具名结构化输入、`Changed` 键与半开区间对应的 `Spans`（起点和数量）。在整图重载时重送有效记录，在删减输入时清空退休的行。城镇示例用五个输入流，把结构解算与实例展开分开。
 

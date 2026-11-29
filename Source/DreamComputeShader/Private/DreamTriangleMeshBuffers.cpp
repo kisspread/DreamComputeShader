@@ -1,0 +1,86 @@
+#include "DreamTriangleMeshBuffers.h"
+#include "DreamPipelineLanguage.h"
+#include "GlobalShader.h"
+#include "RenderGraphUtils.h"
+#include "ShaderParameterStruct.h"
+
+namespace
+{
+class FDreamPackTrianglesCS : public FGlobalShader
+{
+    DECLARE_GLOBAL_SHADER(FDreamPackTrianglesCS);
+    SHADER_USE_PARAMETER_STRUCT(FDreamPackTrianglesCS,FGlobalShader);
+public:
+    BEGIN_SHADER_PARAMETER_STRUCT(FParameters,)
+        SHADER_PARAMETER(uint32, VertexCapacity)
+        SHADER_PARAMETER(uint32, IndexCapacity)
+        SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SourcePositions)
+        SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SourceNormals)
+        SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SourceIndices)
+        SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SourceCount)
+        SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float>, DrawPositions)
+        SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, DrawTangents)
+        SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<float2>, DrawUVs)
+        SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, DrawIndices)
+        SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, DrawArguments)
+    END_SHADER_PARAMETER_STRUCT()
+    static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P)
+    {
+        return IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM5);
+    }
+};
+IMPLEMENT_GLOBAL_SHADER(FDreamPackTrianglesCS,"/DreamCompute/Private/PackTriangles.usf","Main",SF_Compute);
+}
+
+void FDreamTriangleMeshBuffers::Allocate(int32 Vertices,int32 IndexSlots)
+{
+    check(IsInRenderingThread());
+    VertexCapacity=Vertices; IndexCapacity=IndexSlots;
+    // Vertices/Floats and packed tangent+sign pairs follow the engine LocalVertexFactory ABI.
+    Positions=AllocatePooledBuffer(FRDGBufferDesc::CreateBufferDesc(4,3u*Vertices),TEXT("Dream.Mesh.Position"));
+    Tangents=AllocatePooledBuffer(FRDGBufferDesc::CreateBufferDesc(4,2u*Vertices),TEXT("Dream.Mesh.Tangents"));
+    UVs=AllocatePooledBuffer(FRDGBufferDesc::CreateBufferDesc(8,Vertices),TEXT("Dream.Mesh.UV0"));
+    auto IndicesDesc=FRDGBufferDesc::CreateBufferDesc(4,IndexSlots);
+    IndicesDesc.Usage &= ~EBufferUsageFlags::VertexBuffer;
+    IndicesDesc.Usage |= EBufferUsageFlags::IndexBuffer;
+    Indices=AllocatePooledBuffer(IndicesDesc,TEXT("Dream.Mesh.Indices"));
+    Arguments=AllocatePooledBuffer(FRDGBufferDesc::CreateIndirectDesc<FRHIDrawIndexedIndirectParameters>(),
+        TEXT("Dream.Mesh.DrawIndexedArguments"));
+}
+
+bool FDreamTriangleMeshBuffers::Matches(const FDreamTriangleMeshOutputDecl& O) const
+{
+    return bPublished && O.Positions==PositionSource && O.Normals==NormalSource && O.Indices==IndexSource && O.IndexCount==CountSource;
+}
+
+void FDreamTriangleMeshBuffers::Publish(FRDGBuilder& Graph, const FDreamTriangleMeshOutputDecl& O,
+    FRDGBufferRef InPositions, FRDGBufferRef InNormals, FRDGBufferRef InIndices, FRDGBufferRef InCount)
+{
+    auto PositionsRDG=Graph.RegisterExternalBuffer(Positions);
+    auto TangentsRDG=Graph.RegisterExternalBuffer(Tangents);
+    auto UVsRDG=Graph.RegisterExternalBuffer(UVs);
+    auto IndicesRDG=Graph.RegisterExternalBuffer(Indices);
+    auto ArgsRDG=Graph.RegisterExternalBuffer(Arguments);
+    auto* P=Graph.AllocParameters<FDreamPackTrianglesCS::FParameters>();
+    P->VertexCapacity=VertexCapacity; P->IndexCapacity=IndexCapacity;
+    P->SourcePositions=Graph.CreateSRV(InPositions); P->SourceNormals=Graph.CreateSRV(InNormals);
+    P->SourceIndices=Graph.CreateSRV(InIndices); P->SourceCount=Graph.CreateSRV(InCount);
+    P->DrawPositions=Graph.CreateUAV(FRDGBufferUAVDesc(PositionsRDG,PF_R32_FLOAT));
+    P->DrawTangents=Graph.CreateUAV(FRDGBufferUAVDesc(TangentsRDG,PF_R32_UINT));
+    P->DrawUVs=Graph.CreateUAV(FRDGBufferUAVDesc(UVsRDG,PF_G32R32F));
+    P->DrawIndices=Graph.CreateUAV(FRDGBufferUAVDesc(IndicesRDG,PF_R32_UINT));
+    P->DrawArguments=Graph.CreateUAV(FRDGBufferUAVDesc(ArgsRDG,PF_R32_UINT));
+    // Wrapped dispatch supports vertex arrays larger than one D3D12 x dimension.
+    const int32 WorkItems=FMath::Max(VertexCapacity,IndexCapacity/3);
+    FComputeShaderUtils::AddPass(Graph,RDG_EVENT_NAME("Dcs.PublishTriangles %s",*O.Name.ToString()),
+        GetGlobalShaderMap(GMaxRHIFeatureLevel)->GetShader<FDreamPackTrianglesCS>(),P,
+        FComputeShaderUtils::GetGroupCountWrapped(WorkItems,64));
+    const ERHIAccess VertexAccess=ERHIAccess::VertexOrIndexBuffer|ERHIAccess::SRVMask;
+    Graph.SetBufferAccessFinal(PositionsRDG,VertexAccess);
+    Graph.SetBufferAccessFinal(TangentsRDG,VertexAccess);
+    Graph.SetBufferAccessFinal(UVsRDG,VertexAccess);
+    Graph.SetBufferAccessFinal(IndicesRDG,ERHIAccess::VertexOrIndexBuffer);
+    Graph.SetBufferAccessFinal(ArgsRDG,ERHIAccess::IndirectArgs);
+    PositionSource=O.Positions; NormalSource=O.Normals; IndexSource=O.Indices; CountSource=O.IndexCount;
+    bPublished=true;
+}
