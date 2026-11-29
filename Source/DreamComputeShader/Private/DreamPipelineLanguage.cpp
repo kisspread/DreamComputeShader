@@ -843,7 +843,21 @@ class FParser
         Expect(TEXT(","));
         O.Instances = Name();
         if (Accept(TEXT(",")))
-            O.Count = Name();
+        {
+            const FName Third = Name();
+            if (Third == TEXT("per_site") && Accept(TEXT("=")))
+                O.RowsPerSite = Integer(1);
+            else
+            {
+                O.Count = Third;
+                if (Accept(TEXT(",")))
+                {
+                    Expect(TEXT("per_site"));
+                    Expect(TEXT("="));
+                    O.RowsPerSite = Integer(1);
+                }
+            }
+        }
         Expect(TEXT(")"));
         Expect(TEXT(";"));
         Plan.Outputs.Add(MoveTemp(O));
@@ -1050,6 +1064,11 @@ bool FParser::Validate()
             Fail(O.Span, TEXT("instances() requires a persistent buffer<DreamInstance>"));
             return false;
         }
+        if (O.RowsPerSite > R->Capacity)
+        {
+            Fail(O.Span, TEXT("per_site exceeds the instance buffer capacity"));
+            return false;
+        }
         if (!O.Count.IsNone())
         {
             const auto *Count = Plan.FindResource(O.Count);
@@ -1179,8 +1198,9 @@ FString FDreamPipelinePlan::Dump() const
         }
     }
     for (const auto &O : Outputs)
-        Out += FString::Printf(TEXT("  output %s = instances(%s, %s, %s)\n"), *O.Name.ToString(), *O.Mesh.ToString(),
-                               *O.Instances.ToString(), *O.Count.ToString());
+        Out += FString::Printf(TEXT("  output %s = instances(%s, %s%s%s)\n"), *O.Name.ToString(), *O.Mesh.ToString(),
+            *O.Instances.ToString(), O.Count.IsNone() ? TEXT("") : *FString(TEXT(", ") + O.Count.ToString()),
+            O.RowsPerSite == 1 ? TEXT("") : *FString::Printf(TEXT(", per_site=%d"), O.RowsPerSite));
     for (const auto &O : EventOutputs)
         Out += FString::Printf(TEXT("  output %s = events(%s, %s, limit=%d)\n"), *O.Name.ToString(), *O.Buffer.ToString(),
                                *O.Count.ToString(), O.Limit);

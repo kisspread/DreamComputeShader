@@ -91,6 +91,10 @@ public:
     virtual void PostEditUndo() override;
 #endif
 
+protected:
+    /** Populate project-defined named uploads and dirty spans before a changed graph executes. */
+    virtual bool GatherSceneInputs(const FDreamPipelinePlan&, FDreamPipelineInvocation&, bool bFull, FString& Error) { return true; }
+
 private:
     UPROPERTY(Transient, DuplicateTransient, NonTransactional) TArray<TObjectPtr<UDreamInstanceComponent>> DrawComponents;
     FDreamPipelineGPU GPU;

@@ -136,6 +136,7 @@ struct FDreamOutputDecl
     FName Mesh; // host mesh input slot
     FName Instances;
     FName Count; // optional; defaults to the buffer capacity
+    int32 RowsPerSite = 1; // instance rows produced by one item in a range dispatch
     FDreamSourceSpan Span;
 };
 

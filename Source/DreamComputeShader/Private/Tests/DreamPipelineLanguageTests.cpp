@@ -75,6 +75,13 @@ bool FDreamPipelineFrontEndTest::RunTest(const FString &)
     TestEqual(TEXT("Rebinding or adding presentation outputs preserves state"), Plan.LayoutHash, OriginalLayout);
     TestNotEqual(TEXT("New presentation bindings change the execution plan"), Plan.ProgramHash, OriginalHash);
     TestEqual(TEXT("Both output bindings survive the edit"), Plan.Outputs.Num(), 2);
+    const FString Expanded = Text.Replace(TEXT("instances(StepMesh,Items,Count)"), TEXT("instances(StepMesh,Items,Count,per_site=8)"));
+    if (TestTrue(TEXT("Expand changed site ranges while retaining an optional counter"), DreamDCSTests::Compile(Expanded, Plan, Error)))
+    {
+        TestEqual(TEXT("Eight rows per site"), Plan.Outputs[0].RowsPerSite, 8);
+        TestEqual(TEXT("Fan-out preserves counter binding"), Plan.Outputs[0].Count, FName(TEXT("Count")));
+        TestEqual(TEXT("Publication stride preserves the stored instance format"), Plan.LayoutHash, OriginalLayout);
+    }
     const FString WithEvents = Text.Replace(TEXT("output Stones="), TEXT("output Hits=events(Items,Count,limit=4); output Stones="));
     TestTrue(TEXT("Expose bounded readback alongside a renderer"), DreamDCSTests::Compile(WithEvents, Plan, Error));
     TestEqual(TEXT("Optional event readback retains persistent layouts"), Plan.LayoutHash, OriginalLayout);
@@ -112,6 +119,8 @@ bool FDreamPipelineBadProgramTest::RunTest(const FString &)
         const TCHAR *ErrorFragment;
     };
     const FCase Cases[] = {
+        {TEXT("instances(StepMesh,Items,Count)"), TEXT("instances(StepMesh,Items,per_site=100000)"), TEXT("per_site exceeds")},
+        {TEXT("instances(StepMesh,Items,Count)"), TEXT("instances(StepMesh,Items,per_site=0)"), TEXT("Integer out of range")},
         {TEXT("threads=(64,1,1)"), TEXT("threads=(64,64,1)"), TEXT("D3D12")},
         {TEXT("Dst=Work; Factor=Scale;"), TEXT("Dst=Samples; Factor=Scale;"), TEXT("read-only")},
         {TEXT("Src=Work; Dst=Items;"), TEXT("Src=Count; Dst=Items;"), TEXT("storage and element type")},

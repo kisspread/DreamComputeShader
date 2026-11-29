@@ -50,11 +50,14 @@ pipeline Offset {
 | `action FastBelt = held(LeftShift, Gamepad_RightShoulder);` | 将多个 UE 数字按键映射为同一个 uint 动作，供 tick 中的 HLSL 端口使用。 |
 | `record Agent { float4 Position; float4 Velocity; }` | 命名的 StructuredBuffer 记录。字段为 32 位标量或向量，以声明顺序组成记录。 |
 | `output Stones = instances(MeshSlot, Steps, Count);` | 将持久 `buffer<DreamInstance>` 与可选持久计数绑定到场景适配器的网格槽。缺省计数取 Buffer 容量。 |
+| `output Bricks = instances(BrickMesh, BricksOut, per_site=48);` | 一个输入位置最多拥有 48 个连续实例槽。对位置区间 [2, 5) 的写入会使 GPU Scene 更新实例行 [96, 240)。有计数器时放在 `per_site` 前。默认每位置一行。 |
 | `output Hits = events(HitRecords, HitCount, limit=64);` | 供 CPU 显式请求的限量快照。数据须为持久 Buffer，计数器须为该 Buffer 的持久 `counter(of=HitRecords)`。上限以记录个数计，须在 1 与容量之间。 |
 
 动作名可以直接连到 `hlslfun` 的 `uint` 端口。例如在车间里，`action NextCultivar = pressed(C, Gamepad_FaceButton_Left);` 同时接受键盘 C 与手柄左侧面键。`pressed` 和 `released` 分别累计各绑定键的按下、松开次数。下一次成功的模拟 tick 消费这个计数，两次快速点按可以得到 2。`held` 在任意一个绑定键按住时为 1，全部松开后为 0。按键使用 UE 的数字键名，修改文件即可重新绑定。本地 Play/游戏从第一个本地玩家接收输入。编辑器预览默认提供 0，可在 Actor 的 Parameters 里覆盖动作值做单步调试。
 
 `DreamInstance` 固定为三行 `float4`，共 48 字节。Position.xyz 为位置，Position.w 为可见标记；Rotation 为 xyzw 四元数；Scale.xyz 为缩放。导出阶段和计算阶段共用该 ABI。
+
+C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具名结构化输入、`Changed` 键与半开区间对应的 `Spans`（起点和数量）。在整图重载时重送有效记录，在删减输入时清空退休的行。城镇示例用五个输入流，把结构解算与实例展开分开。
 
 普通 Buffer 支持 float / int / uint 和它们的 2、3、4 分量向量、自定义记录、DreamInstance。纹理类型支持 int 标量和 float / uint 的 1、2、4 分量。容量是可分配元素数，`counter` 保存 GPU 决定的有效数。当有效数驱动派发时，执行器负责按容量限制、生成间接参数和尾组检查。输入计数 / 状态是数据，调度组数与绘制参数是独立的 GPU 命令参数。
 

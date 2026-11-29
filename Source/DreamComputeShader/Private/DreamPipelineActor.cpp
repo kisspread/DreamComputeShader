@@ -363,7 +363,13 @@ void ADreamPipelineActor::PublishOutputs(const FDreamPipelineInvocation& I)
                 const FName Target = Pass.Bindings.FindRef(Port.Name);
                 if (Target == Output.Instances || Target == Output.Count)
                 {
-                    if (Target==Output.Instances) DrawComponents[N]->RefreshInstances(Range.X, Range.Y);
+                    if (Target==Output.Instances)
+                    {
+                        const int64 Capacity = Plan.FindResource(Output.Instances)->Capacity;
+                        const int32 FirstRow = int32(FMath::Min(Capacity, int64(Range.X) * Output.RowsPerSite));
+                        const int32 NumRows = int32(FMath::Min(Capacity - FirstRow, int64(Range.Y) * Output.RowsPerSite));
+                        DrawComponents[N]->RefreshInstances(FirstRow, NumRows);
+                    }
                     else DrawComponents[N]->RefreshInstances(0,0);
                 }
             }
@@ -499,10 +505,11 @@ bool ADreamPipelineActor::UpdateInputs(bool bFull)
         if (P->FindParam(TEXT("SampleLimit"))) I.Scalars.Add(TEXT("SampleLimit"), LastOccupiedEnd);
         if (P->FindParam(TEXT("TouchedLimit"))) I.Scalars.Add(TEXT("TouchedLimit"), TouchedEnd);
     }
+    FString Error;
+    if (!GatherSceneInputs(*P, I, bFull, Error)) { bFullUpdate = true; return Fail(Error); }
     if (bFull) for (const auto& Pass : P->Passes) for (FName Watch : Pass.Watch) I.Changed.Add(Watch);
     if (bForceOutputRefresh) BindOutputs();
     if (!bFull && I.Changed.IsEmpty()) return true;
-    FString Error;
     if (!ExecuteWithEvents(I, Error)) { bFullUpdate = true; return Fail(Error); }
     PreviousParameters = MakeInvocation(TEXT("changed")).Scalars;
     bFullUpdate = false;
