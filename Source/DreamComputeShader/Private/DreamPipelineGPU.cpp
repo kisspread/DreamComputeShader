@@ -52,9 +52,9 @@ struct FWork
     int32 Limit = 1;
 };
 
-FString StageKey(FName Name, bool bIndirect)
+FString StageKey(FName Name, bool bIndirect, EDreamDomainKind Domain)
 {
-    return Name.ToString() + (bIndirect ? TEXT("/count") : TEXT("/direct"));
+    return Name.ToString() + (Domain == EDreamDomainKind::Groups ? TEXT("/groups") : bIndirect ? TEXT("/count") : TEXT("/direct"));
 }
 
 FString HlslType(const FString& Type)
@@ -88,7 +88,7 @@ FString EscapedFilename(FString Path)
     return Path;
 }
 
-FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Kernel, bool bIndirect)
+FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Kernel, bool bIndirect, bool bGroupCount)
 {
     FString Text = TEXT("struct DreamInstance { float4 Position; float4 Rotation; float4 Scale; };\n");
     for (const auto& Record : Plan.Records)
@@ -114,11 +114,15 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
     }
     if (bIndirect)
         Text += TEXT("StructuredBuffer<uint> DcsActiveCounter;\n");
-    Text += FString::Printf(TEXT("[numthreads(%d,%d,%d)]\nvoid DreamKernelMain(uint3 DcsTid : SV_DispatchThreadID) {\n"),
-                            Kernel.Threads.X, Kernel.Threads.Y, Kernel.Threads.Z);
+    const TCHAR* Extra = bGroupCount ? TEXT(", uint3 GroupId:SV_GroupID, uint3 GroupThreadId:SV_GroupThreadID, uint GroupLane:SV_GroupIndex") : TEXT("");
+    Text += FString::Printf(TEXT("[numthreads(%d,%d,%d)]\nvoid DreamKernelMain(uint3 DcsTid : SV_DispatchThreadID%s) {\n"),
+                            Kernel.Threads.X, Kernel.Threads.Y, Kernel.Threads.Z, Extra);
     Text += bIndirect ? TEXT("uint ActiveCount = min(DcsActiveCounter[0], DcsExtent.w);\n")
                       : TEXT("uint ActiveCount = DcsExtent.w;\n");
-    Text += TEXT("if (any(DcsTid >= DcsExtent.xyz)) return;\n")
+    if (bGroupCount)
+        Text += FString::Printf(TEXT("uint3 Id=DcsTid; uint2 Cell=Id.xy; uint Index=GroupId.x*%du+GroupLane;\n"),
+            Kernel.Threads.X * Kernel.Threads.Y * Kernel.Threads.Z);
+    else Text += TEXT("if (any(DcsTid >= DcsExtent.xyz)) return;\n")
         TEXT("uint DcsLinear = DcsTid.x + DcsExtent.x * (DcsTid.y + DcsExtent.y * DcsTid.z);\n")
             TEXT("if (DcsLinear >= ActiveCount) return;\n")
                 TEXT("uint3 Id = DcsTid + DcsOrigin.xyz; uint2 Cell = Id.xy; uint Index = Id.x + DcsOrigin.w * (Id.y + "
@@ -128,10 +132,10 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
     return Text;
 }
 
-bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool bIndirect, const FStage* Previous,
+bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool bIndirect, bool bGroupCount, const FStage* Previous,
                FStage& Out, FString& Error)
 {
-    FString Text = K.bExternal ? K.Source : InlineSource(Plan, K, bIndirect);
+    FString Text = K.bExternal ? K.Source : InlineSource(Plan, K, bIndirect, bGroupCount);
     if (K.bExternal)
         Text = FString::Printf(TEXT("#line 1 \"%s\"\n"), *EscapedFilename(K.SourceFile)) + Text;
     // Graph edits that only reconnect resources / change domains do not recompile DXIL.
@@ -159,7 +163,7 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
                                 *K.Name.ToString(), *K.Threads.ToString(), *Out.Threads.ToString());
         return false;
     }
-    if (bIndirect && (Out.Threads.Y != 1 || Out.Threads.Z != 1))
+    if (bIndirect && !bGroupCount && (Out.Threads.Y != 1 || Out.Threads.Z != 1))
     {
         Error = TEXT("GPU element-count dispatch requires a one-dimensional thread group: ") + K.Name.ToString();
         return false;
@@ -362,16 +366,17 @@ bool FDreamPipelineGPU::LoadPlan(const FDreamPipelinePlan& Plan, FString& Error,
     for (const auto& P : Plan.Passes)
     {
         const auto* R = Plan.FindResource(P.Domain.Source);
-        bool Indirect = P.Domain.Kind == EDreamDomainKind::Elements && R && R->Kind == EDreamResourceKind::Counter;
+        const bool ByGroup = P.Domain.Kind == EDreamDomainKind::Groups;
+        const bool Indirect = ByGroup || (P.Domain.Kind == EDreamDomainKind::Elements && R && R->Kind == EDreamResourceKind::Counter);
         const auto* K = Plan.FindKernel(P.Kernel);
         if (!K)
         {
             Error = TEXT("Missing kernel ") + P.Kernel.ToString();
             return false;
         }
-        FString Key = DreamGraph::StageKey(P.Kernel, Indirect);
+        FString Key = DreamGraph::StageKey(P.Kernel, Indirect, P.Domain.Kind);
         if (!New->Stages.Contains(Key) &&
-            !DreamGraph::MakeStage(Plan, *K, Indirect, Program ? Program->Stages.Find(Key) : nullptr, New->Stages.Add(Key),
+            !DreamGraph::MakeStage(Plan, *K, Indirect, ByGroup, Program ? Program->Stages.Find(Key) : nullptr, New->Stages.Add(Key),
                                    Error))
             return false;
     }
@@ -413,7 +418,7 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
         const auto* DomainResource = Plan.FindResource(D.Source);
         if (D.Kind == EDreamDomainKind::Fixed)
             W.Extent = D.Fixed;
-        else if (D.Kind == EDreamDomainKind::Elements)
+        else if (D.Kind == EDreamDomainKind::Elements || D.Kind == EDreamDomainKind::Groups)
         {
             if (!DomainResource)
             {
@@ -502,7 +507,7 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
         }
         if (W.Extent.X <= 0 || W.Extent.Y <= 0 || W.Extent.Z <= 0)
             continue;
-        const auto& Stage = Graph.Stages.FindChecked(StageKey(P.Kernel, !W.Counter.IsNone()));
+        const auto& Stage = Graph.Stages.FindChecked(StageKey(P.Kernel, !W.Counter.IsNone(), D.Kind));
         const int64 Plane = int64(W.Extent.X) * W.Extent.Y;
         if (Plane > MAX_int32 || Plane * W.Extent.Z > MAX_int32)
         {
@@ -510,7 +515,7 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
             return false;
         }
         W.Limit = int32(Plane * W.Extent.Z);
-        const FIntVector Groups = FComputeShaderUtils::GetGroupCount(W.Extent, Stage.Threads);
+        const FIntVector Groups = D.Kind == EDreamDomainKind::Groups ? W.Extent : FComputeShaderUtils::GetGroupCount(W.Extent, Stage.Threads);
         if (Groups.X > GRHIMaxDispatchThreadGroupsPerDimension.X || Groups.Y > GRHIMaxDispatchThreadGroupsPerDimension.Y ||
             Groups.Z > GRHIMaxDispatchThreadGroupsPerDimension.Z)
         {
@@ -538,6 +543,9 @@ struct FResources
 {
     TMap<FName, FRDGBufferRef> Buf;
     TMap<FName, FRDGTextureRef> Tex;
+    FName ArgsCounter;
+    int32 ArgsWidth=0, ArgsLimit=0;
+    FRDGBufferRef CachedArgs=nullptr;
 };
 
 FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass, const FWork& Work,
@@ -571,7 +579,7 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
               const TMap<FName, double>& Scalars)
 {
     const auto& Pass = Program.Plan.Passes[W.PassIndex];
-    const auto& Stage = Program.Stages.FindChecked(StageKey(Pass.Kernel, !W.Counter.IsNone()));
+    const auto& Stage = Program.Stages.FindChecked(StageKey(Pass.Kernel, !W.Counter.IsNone(), Pass.Domain.Kind));
     auto* Params = Graph.AllocParameters<FPassResources>();
     for (int32 S = 0; S < MaxBindings; ++S)
     {
@@ -602,9 +610,17 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
                 ClampAfter.AddUnique(R);
         }
     }
-    FRDGBufferRef Args = !W.Counter.IsNone() ? MakeIndirectArgs(Graph, Resources.Buf.FindChecked(W.Counter), W.Limit,
-                                                                Stage.Threads.X, Program.Helpers)
-                                             : nullptr;
+    FRDGBufferRef Args = nullptr;
+    if (!W.Counter.IsNone())
+    {
+        const int32 Width=Pass.Domain.Kind==EDreamDomainKind::Groups ? 1 : Stage.Threads.X;
+        if (!Resources.CachedArgs || Resources.ArgsCounter!=W.Counter || Resources.ArgsWidth!=Width || Resources.ArgsLimit!=W.Limit)
+        {
+            Resources.CachedArgs=MakeIndirectArgs(Graph,Resources.Buf.FindChecked(W.Counter),W.Limit,Width,Program.Helpers);
+            Resources.ArgsCounter=W.Counter; Resources.ArgsWidth=Width; Resources.ArgsLimit=W.Limit;
+        }
+        Args=Resources.CachedArgs;
+    }
     Params->Args = Args;
     auto CB = BindConstants(Program.Plan, Pass, W, Stage, Scalars);
     const FIntVector Groups = FComputeShaderUtils::GetGroupCount(W.Extent, Stage.Threads);
@@ -635,8 +651,11 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
                 Cmd.DispatchComputeShader(Groups.X, Groups.Y, Groups.Z);
         });
     for (const auto* R : ClampAfter)
+    {
+        if (Resources.ArgsCounter==R->Name) Resources.CachedArgs=nullptr;
         ClampCount(Graph, Resources.Buf.FindChecked(R->Name), Program.Plan.FindResource(R->CounterFor)->Capacity,
                    Program.Helpers);
+    }
 }
 } // namespace DreamGraph
 
@@ -884,9 +903,10 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
         for (const DreamGraph::FWork& W : Item.Work)
         {
             const auto& Pass = Plan.Passes[W.PassIndex];
-            const auto& Shader = Program->Stages.FindChecked(DreamGraph::StageKey(Pass.Kernel, !W.Counter.IsNone()));
-            const FIntVector Groups = FComputeShaderUtils::GetGroupCount(W.Extent, Shader.Threads);
-            LastSubmitted.Add({Pass.Name, Pass.Trigger, W.Counter, W.Origin, W.Extent, Groups});
+            const auto& Shader = Program->Stages.FindChecked(DreamGraph::StageKey(Pass.Kernel, !W.Counter.IsNone(), Pass.Domain.Kind));
+            const bool ByGroup = Pass.Domain.Kind == EDreamDomainKind::Groups;
+            const FIntVector Groups = ByGroup ? W.Extent : FComputeShaderUtils::GetGroupCount(W.Extent, Shader.Threads);
+            LastSubmitted.Add({Pass.Name, Pass.Trigger, W.Counter, W.Origin, W.Extent, Groups, ByGroup});
         }
     }
     ENQUEUE_RENDER_COMMAND(DcsExecute)(
@@ -995,7 +1015,8 @@ FString FDreamPipelineGPU::DumpLastSubmission() const
         Dump += FString::Printf(TEXT("  %s/%s origin=(%d,%d,%d) extent=(%d,%d,%d) "), *P.Trigger.ToString(),
                                 *P.Pass.ToString(), P.Origin.X, P.Origin.Y, P.Origin.Z, P.Extent.X, P.Extent.Y, P.Extent.Z);
         Dump += P.Counter.IsNone() ? FString::Printf(TEXT("groups=(%d,%d,%d)\n"), P.Groups.X, P.Groups.Y, P.Groups.Z)
-                                   : FString::Printf(TEXT("indirect=%s (extent is capacity)\n"), *P.Counter.ToString());
+                                   : FString::Printf(TEXT("indirect=%s (%s)\n"), *P.Counter.ToString(),
+                                       P.bGroupCount ? TEXT("workgroup count, extent is capacity") : TEXT("extent is capacity"));
     }
     return Dump;
 }

@@ -81,11 +81,14 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 | `one` | 一个逻辑元素。 |
 | `fixed(x,y,z)` | 固定逻辑范围，允许 0。 |
 | `elements(Resource)` | Buffer 的元素容量，纹理的二维尺寸，或 GPU counter 决定的有效数。 |
+| `groups(Counter)` | GPU counter 决定工作组数，每个组完整执行自己的线程布局。在 8×8 的核上，计数 3 会发 3 组共 192 个线程。将 `SV_GroupID.x` 索引到活跃块列表，可把组映射到稀疏的二维/三维区域。 |
 | `range(DirtySamples)` | 宿主提供的一维范围。 |
 | `rect(BrushRect)` | 宿主提供的二维格点范围。 |
 | `range(DirtySamples,1)` / `rect(BrushRect,1)` | 两端 / 四边各扩大一格，裁至实际工作范围。 |
 
 当前接口用明确的前后两个持久状态或工作 Buffer 表达帧之间的计算。例如一阶段读旧状态写新状态，下一阶段把结果发布到渲染所读的 Buffer。同一管线可以保留多份独立实例，每份各自拥有其缓冲与参数。
+
+`groups` 的内嵌正文可读 `GroupId`、`GroupThreadId`（uint3）、`GroupLane`（uint）和 `ActiveCount`（有效组数）。`Index` 是按组展平的线程索引。间接命令的 X 维取钳制后的计数、Y/Z 均为 1；每组的 `numthreads` 可以是多维的。多道 pass 使用同一未改写的计数与换算宽度时共用间接参数。写计数后会重新生成参数。完整外部入口直接使用 HLSL 系统语义。宿主 Actor 的 `RunCustomEvent(name)` 可触发例如 `on restore` 的自定义事件，初始化、逐帧和输入更新继续使用各自的现有入口。
 
 Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定步长累计推进；没有 CPU 事件订阅或单次读回请求时，宿主把同一帧的多个子步作为一个 RDG 图提交。按下/松开计数在首个子步消费，按住状态传给每个子步。`MaxCatchUpSteps` 限制单帧补步数，超出部分由 `DroppedSimulationSeconds` 记录。`StepSimulation(dt)` 保持“一次显式步进”的语义。
 

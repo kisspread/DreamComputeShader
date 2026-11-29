@@ -217,6 +217,20 @@ bool ADreamPipelineActor::Load(bool bReset)
 bool ADreamPipelineActor::ReloadPipeline() { return Load(false); }
 bool ADreamPipelineActor::ResetPipeline() { return Load(true); }
 
+bool ADreamPipelineActor::RunCustomEvent(FName Trigger)
+{
+    if (Trigger==TEXT("init") || Trigger==TEXT("tick") || Trigger==TEXT("changed"))
+        return Fail(TEXT("Use ResetPipeline, StepSimulation, or UpdateInputs for lifecycle events."));
+    if ((!GPU.GetPlan() || bNeedsInitialization) && !ReloadPipeline()) return false;
+    if (!GPU.GetPlan()->Passes.ContainsByPredicate([Trigger](const FDreamPassDecl& P){return P.Trigger==Trigger;}))
+        return Fail(TEXT("No pipeline event named ")+Trigger.ToString());
+    auto I=MakeInvocation(Trigger);
+    FString Error;
+    if (!ExecuteWithEvents(I,Error)) return Fail(Error);
+    PublishOutputs(I);
+    return true;
+}
+
 #if WITH_EDITOR
 void ADreamPipelineActor::OpenPipelineFile() const
 {

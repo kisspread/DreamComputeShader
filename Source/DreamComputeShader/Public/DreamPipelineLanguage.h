@@ -28,6 +28,7 @@ enum class EDreamDomainKind : uint8
     One,
     Fixed,
     Elements,
+    Groups,
     Range,
     Rect
 };

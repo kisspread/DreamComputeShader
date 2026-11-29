@@ -50,6 +50,44 @@ bool FDreamBufferDimensions::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamGroupCountDispatch, "DreamComputeShader.DCS.GPU.GroupCount",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamGroupCountDispatch::RunTest(const FString&)
+{
+    const FString Text=TEXT(R"DCS(pipeline Tiles {
+        state Keys:buffer<uint>(capacity=5); state N:counter(of=Keys);
+        state Lanes:buffer<uint>(capacity=160); param Wanted:uint=1;
+        hlslfun Set {threads=(1,1,1); param V:uint; write Count:counter; hlsl="""Count[0]=V;""";}
+        hlslfun Visit {threads=(8,4,1); readwrite Out:buffer<uint>;
+            hlsl="""Out[Index]+=1u+GroupId.x*100u+GroupThreadId.y*8u+GroupThreadId.x+GroupLane;""";}
+        hlslfun Empty {threads=(1,1,1); write Count:counter; hlsl="""Count[0]=0;""";}
+        on tick {
+            pass Size {run=Set; over=one; V=Wanted; Count=N;}
+            pass First {run=Visit; over=groups(N); Out=Lanes;}
+            pass Second {run=Visit; over=groups(N); Out=Lanes;}
+            pass EmptyList {run=Empty; over=one; Count=N;}
+            pass Gone {run=Visit; over=groups(N); Out=Lanes;}
+        }
+    })DCS");
+    FString Error; FDreamPipelinePlan Plan;
+    TestFalse(TEXT("groups() rejects a plain data buffer"),DreamPipelineLanguage::CompileText(TEXT("Tiles.dcs"),
+        Text.Replace(TEXT("groups(N)"),TEXT("groups(Keys)")),Plan,Error));
+    if (!TestTrue(TEXT("Compile whole group domains"),DreamPipelineLanguage::CompileText(TEXT("Tiles.dcs"),Text,Plan,Error))) return false;
+    FDreamPipelineGPU GPU;
+    if (!GPU.LoadPlan(Plan,Error)) {AddError(Error); return false;}
+    TArray<uint32> Expected;Expected.SetNumZeroed(160);
+    for (int Wanted : {0,2,99})
+    {
+        FDreamPipelineInvocation I;I.Trigger=TEXT("tick");I.Scalars.Add(TEXT("Wanted"),Wanted);
+        TArray<uint8> Bytes;
+        if (!GPU.Execute(I,Error) || !GPU.SnapshotSync(TEXT("Lanes"),Bytes,Error)) {AddError(Error);return false;}
+        for (int G=0;G<FMath::Min(Wanted,5);++G) for (int L=0;L<32;++L) Expected[G*32+L]+=2*(1+100*G+2*L);
+        if (!TestTrue(TEXT("Each active tile runs every lane twice; zero after counter overwrite runs none"),
+            Bytes.Num()==640 && FMemory::Memcmp(Bytes.GetData(),Expected.GetData(),640)==0)) return false;
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamGPUCountDispatch, "DreamComputeShader.DCS.GPU.CountAndState",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter |
                                      EAutomationTestFlags::NonNullRHI)

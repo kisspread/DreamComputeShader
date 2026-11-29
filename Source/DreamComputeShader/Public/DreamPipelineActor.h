@@ -88,6 +88,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool UpdateInputs(bool bFull = false);
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool StepSimulation(float DeltaSeconds);
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool AdvanceSimulation(float ElapsedSeconds);
+    UFUNCTION(BlueprintCallable, Category="Pipeline") bool RunCustomEvent(FName Trigger);
     UFUNCTION(BlueprintCallable, Category="Pipeline") FString DumpPlan() const;
     UFUNCTION(BlueprintCallable, Category="Pipeline|Inspection") TArray<float> InspectFloats(FName Resource) const;
     UFUNCTION(BlueprintCallable, Category="Pipeline|Inspection") TArray<int32> InspectIntegers(FName Resource) const;

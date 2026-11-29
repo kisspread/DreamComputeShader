@@ -727,18 +727,20 @@ class FParser
         }
         if (Accept(TEXT("elements")))
             D.Kind = EDreamDomainKind::Elements;
+        else if (Accept(TEXT("groups")))
+            D.Kind = EDreamDomainKind::Groups;
         else if (Accept(TEXT("range")))
             D.Kind = EDreamDomainKind::Range;
         else if (Accept(TEXT("rect")))
             D.Kind = EDreamDomainKind::Rect;
         else
         {
-            Fail(Token.Span, TEXT("Expected one, fixed, elements, range or rect"));
+            Fail(Token.Span, TEXT("Expected one, fixed, elements, groups, range or rect"));
             return D;
         }
         Expect(TEXT("("));
         D.Source = Name();
-        if (D.Kind != EDreamDomainKind::Elements && Accept(TEXT(",")))
+        if ((D.Kind == EDreamDomainKind::Range || D.Kind == EDreamDomainKind::Rect) && Accept(TEXT(",")))
             D.Expand = Integer();
         Expect(TEXT(")"));
         return D;
@@ -1006,6 +1008,22 @@ bool FParser::Validate()
             Fail(P.Span, TEXT("Unknown elements() resource '") + P.Domain.Source.ToString() + TEXT("'"));
             return false;
         }
+        if (P.Domain.Kind == EDreamDomainKind::Groups)
+        {
+            const auto* Count = Plan.FindResource(P.Domain.Source);
+            if (!Count || Count->Kind != EDreamResourceKind::Counter)
+            {
+                Fail(P.Span, TEXT("groups() requires a GPU counter"));
+                return false;
+            }
+            if (!K->bExternal && K->Ports.ContainsByPredicate([](const FDreamKernelPort& Port) {
+                return Port.Name == TEXT("GroupId") || Port.Name == TEXT("GroupThreadId") || Port.Name == TEXT("GroupLane");
+            }))
+            {
+                Fail(P.Span, TEXT("Port name collides with a groups() builtin"));
+                return false;
+            }
+        }
     }
 
     // A temporary exists only in this invocation of the graph. Check dependencies
@@ -1038,7 +1056,7 @@ bool FParser::Validate()
                     }
                     return true;
                 };
-                if (P.Domain.Kind == EDreamDomainKind::Elements)
+                if (P.Domain.Kind == EDreamDomainKind::Elements || P.Domain.Kind == EDreamDomainKind::Groups)
                 {
                     const auto *R = Plan.FindResource(P.Domain.Source);
                     if (R->Kind == EDreamResourceKind::Counter && !RequireReady(R))
@@ -1173,6 +1191,9 @@ FString FDreamPipelinePlan::Dump() const
             break;
         case EDreamDomainKind::Elements:
             Domain = TEXT("elements(") + P.Domain.Source.ToString() + TEXT(")");
+            break;
+        case EDreamDomainKind::Groups:
+            Domain = TEXT("groups(") + P.Domain.Source.ToString() + TEXT(")");
             break;
         case EDreamDomainKind::Range:
             Domain = FString::Printf(TEXT("range(%s,%d)"), *P.Domain.Source.ToString(), P.Domain.Expand);
