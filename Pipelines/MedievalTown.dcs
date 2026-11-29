@@ -1,0 +1,151 @@
+// A site is a CPU design decision in centimetres. Only a changed house, wall,
+// path or planting span is expanded into new GPU scene rows.
+pipeline MedievalTown {
+    record TownSite { float4 A; float4 B; float4 C; float4 D; }
+    param VineGrowth : float = 1;
+    input HouseSites : buffer<TownSite>(capacity=64);
+    input WallSites : buffer<TownSite>(capacity=384);
+    input RoadSites : buffer<TownSite>(capacity=1024);
+    input StructureSites : buffer<TownSite>(capacity=1024);
+    input PlantSites : buffer<TownSite>(capacity=1536);
+
+    state HouseShells : buffer<DreamInstance>(capacity=64);
+    state RedRoofs : buffer<DreamInstance>(capacity=64);
+    state GreyRoofs : buffer<DreamInstance>(capacity=64);
+    state HouseStone : buffer<DreamInstance>(capacity=192);
+    state Doorways : buffer<DreamInstance>(capacity=64);
+    state Windows : buffer<DreamInstance>(capacity=512);
+    state TimberFrames : buffer<DreamInstance>(capacity=1408);
+    hlslfun Houses {
+        read Sites:buffer<TownSite>;
+        write Shell:buffer<DreamInstance>;
+        write TileRoof:buffer<DreamInstance>;
+        write StoneRoof:buffer<DreamInstance>;
+        write Masonry:buffer<DreamInstance>;
+        write FrontDoor:buffer<DreamInstance>;
+        write Shutter:buffer<DreamInstance>;
+        write Frame:buffer<DreamInstance>;
+        source=file("MedievalTown.hlsl"); entry=BuildHouses;
+    }
+
+    state MasonryBlocks : buffer<DreamInstance>(capacity=18432);
+    hlslfun Curtains {
+        read Sites:buffer<TownSite>;
+        write Block:buffer<DreamInstance>;
+        source=file("MedievalTown.hlsl"); entry=LayWall;
+    }
+
+    state IvyStems : buffer<DreamInstance>(capacity=6144);
+    state IvyLeaves : buffer<DreamInstance>(capacity=12288);
+    hlslfun Ivy {
+        read Sites:buffer<TownSite>;
+        param Growth:float;
+        write Tendril:buffer<DreamInstance>;
+        write IvyLeaf:buffer<DreamInstance>;
+        source=file("MedievalTown.hlsl"); entry=ClimbWall;
+    }
+
+    state PavedWays : buffer<DreamInstance>(capacity=1024);
+    state DirtWays : buffer<DreamInstance>(capacity=1024);
+    state RoadBeds : buffer<DreamInstance>(capacity=1024);
+    state BridgeDecks : buffer<DreamInstance>(capacity=1024);
+    state BridgeRails : buffer<DreamInstance>(capacity=6144);
+    hlslfun Roads {
+        read Sites:buffer<TownSite>;
+        write Pavers:buffer<DreamInstance>;
+        write Loam:buffer<DreamInstance>;
+        write Fill:buffer<DreamInstance>;
+        write Span:buffer<DreamInstance>;
+        write Parapet:buffer<DreamInstance>;
+        source=file("MedievalTown.hlsl"); entry=BuildWays;
+    }
+
+    state Supports : buffer<DreamInstance>(capacity=3072);
+    state Footings : buffer<DreamInstance>(capacity=2048);
+    state LandingsAndSteps : buffer<DreamInstance>(capacity=28672);
+    state Lanterns : buffer<DreamInstance>(capacity=1024);
+    hlslfun Structures {
+        read Sites:buffer<TownSite>;
+        write SupportWood:buffer<DreamInstance>;
+        write Foundation:buffer<DreamInstance>;
+        write Tread:buffer<DreamInstance>;
+        write Lantern:buffer<DreamInstance>;
+        source=file("MedievalTown.hlsl"); entry=BuildStructures;
+    }
+
+    state Trees : buffer<DreamInstance>(capacity=1536);
+    state Grass : buffer<DreamInstance>(capacity=1536);
+    state Wildflowers : buffer<DreamInstance>(capacity=1536);
+    hlslfun Meadow {
+        read Sites:buffer<TownSite>;
+        write Crown:buffer<DreamInstance>;
+        write Tuft:buffer<DreamInstance>;
+        write Flowers:buffer<DreamInstance>;
+        source=file("MedievalTown.hlsl"); entry=DressLand;
+    }
+
+    on changed(HouseSites) {
+        pass PlaceHouses {
+            run=Houses; over=range(HouseSites); Sites=HouseSites;
+            Shell=HouseShells; TileRoof=RedRoofs; StoneRoof=GreyRoofs; Masonry=HouseStone; FrontDoor=Doorways; Shutter=Windows; Frame=TimberFrames;
+        }
+    }
+
+    on changed(WallSites) {
+        pass PlaceCurtains {
+            run=Curtains; over=range(WallSites); Sites=WallSites;
+            Block=MasonryBlocks;
+        }
+    }
+    on changed(WallSites,VineGrowth) {
+        pass PlaceIvy {
+            run=Ivy; over=range(WallSites); Sites=WallSites;
+            Growth=VineGrowth;
+            Tendril=IvyStems; IvyLeaf=IvyLeaves;
+        }
+    }
+
+    on changed(RoadSites) {
+        pass PlaceRoads {
+            run=Roads; over=range(RoadSites); Sites=RoadSites;
+            Pavers=PavedWays; Loam=DirtWays; Fill=RoadBeds; Span=BridgeDecks; Parapet=BridgeRails;
+        }
+    }
+
+    on changed(StructureSites) {
+        pass PlaceStructures {
+            run=Structures; over=range(StructureSites); Sites=StructureSites;
+            SupportWood=Supports; Foundation=Footings; Tread=LandingsAndSteps; Lantern=Lanterns;
+        }
+    }
+
+    on changed(PlantSites) {
+        pass PlaceMeadow {
+            run=Meadow; over=range(PlantSites); Sites=PlantSites;
+            Crown=Trees; Tuft=Grass; Flowers=Wildflowers;
+        }
+    }
+
+    output HouseShellsView=instances(PlasterMesh,HouseShells);
+    output RedRoofsView=instances(ClayRoofMesh,RedRoofs);
+    output GreyRoofsView=instances(SlateRoofMesh,GreyRoofs);
+    output HouseStoneView=instances(StoneMesh,HouseStone,per_site=3);
+    output DoorwaysView=instances(DoorMesh,Doorways);
+    output WindowsView=instances(WindowMesh,Windows,per_site=8);
+    output TimberFramesView=instances(TimberMesh,TimberFrames,per_site=22);
+    output MasonryBlocksView=instances(BrickMesh,MasonryBlocks,per_site=48);
+    output IvyStemsView=instances(TimberMesh,IvyStems,per_site=16);
+    output IvyLeavesView=instances(VineLeafMesh,IvyLeaves,per_site=32);
+    output PavedWaysView=instances(PavingMesh,PavedWays);
+    output DirtWaysView=instances(EarthMesh,DirtWays);
+    output RoadBedsView=instances(EarthMesh,RoadBeds);
+    output BridgeDecksView=instances(PlankMesh,BridgeDecks);
+    output BridgeRailsView=instances(TimberMesh,BridgeRails,per_site=6);
+    output SupportsView=instances(TimberMesh,Supports,per_site=3);
+    output FootingsView=instances(StoneMesh,Footings,per_site=2);
+    output LandingsAndStepsView=instances(PlankMesh,LandingsAndSteps,per_site=28);
+    output LanternsView=instances(LampMesh,Lanterns);
+    output TreesView=instances(TreeMesh,Trees);
+    output GrassView=instances(GrassMesh,Grass);
+    output WildflowersView=instances(FlowerMesh,Wildflowers);
+}
