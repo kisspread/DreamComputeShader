@@ -1,0 +1,128 @@
+// Directions and lengths are in town-local centimetres. Node indices belong to one route version.
+pipeline Villagers {
+    record RouteNode { float4 Site; float4 Flow; }
+    record Villager { float4 Pose; float4 Travel; uint4 Life; uint4 Path; }
+    record CrowdStatus { uint4 Selection; uint4 Population; float4 SelectedPose; }
+    record Instructions { uint4 Routes; uint4 Commands; float4 PickAndStep; uint4 Setup; float4 SpeedAndPickZ; float4 PickDirection; }
+
+    param DeltaTime : float = 0.016;
+    param Speed : float = 125;
+    action Hurry = held(SpaceBar, Gamepad_RightShoulder);
+    param InitialPopulation : uint = 144;
+    param CrowdPattern : uint = 0;
+    param RouteCount : uint = 0;
+    param RouteVersion : uint = 0;
+    param WestMarket : uint = 4294967295;
+    param EastMarket : uint = 4294967295;
+    param RecruitTotal : uint = 0;
+    param RetireTotal : uint = 0;
+    param RetireId : uint = 0;
+    param PickSerial : uint = 0;
+    param PickMode : uint = 0;
+    param PickX : float = 0;
+    param PickY : float = 0;
+    param PickZ : float = 0;
+    param PickDX : float = 0;
+    param PickDY : float = 0;
+    param PickDZ : float = -1;
+    param PickRadius : float = 140;
+
+    input Routes : buffer<RouteNode>(capacity=2048);
+    state People : buffer<Villager>(capacity=10000);
+    state Population : buffer<uint4>(capacity=1);
+    state Selection : buffer<uint4>(capacity=1);
+    state Applied : buffer<uint4>(capacity=1);
+    state Occupied : counter(of=People);
+    state Workers : buffer<DreamInstance>(capacity=10000);
+    state Porters : buffer<DreamInstance>(capacity=10000);
+    state WorkerCount : counter(of=Workers);
+    state PorterCount : counter(of=Porters);
+    state Highlight : buffer<DreamInstance>(capacity=1);
+    state Reports : buffer<CrowdStatus>(capacity=1);
+    state ReportCount : counter(of=Reports);
+
+    temp InstructionsIn : buffer<Instructions>(capacity=1);
+    temp Located : buffer<Villager>(capacity=10000);
+    temp Density : buffer<int4>(capacity=12544);
+
+    hlslfun ResetRoster {
+        threads=(64,1,1); write Persons:buffer<Villager>; write Totals:buffer<uint4>; write Focus:buffer<uint4>;
+        write Seen:buffer<uint4>; write Limit:counter; write WorkerN:counter; write PorterN:counter;
+        hlsl="""
+            Persons[Index]=(Villager)0;
+            if (Index==0) {
+                Totals[0]=0; Seen[0]=0; Focus[0]=uint4(0,0xffffffffu,0,0);
+                Limit[0]=0; WorkerN[0]=0; PorterN[0]=0;
+            }
+        """;
+    }
+    hlslfun Pack {
+        threads=(1,1,1); write Out:buffer<Instructions>;
+        param N:uint; param Version:uint; param West:uint; param East:uint;
+        param Recruits:uint; param Retires:uint; param RetireTarget:uint; param Pick:uint;
+        param Mode:uint; param X:float; param Y:float; param Radius:float; param Dt:float;
+        param Initial:uint; param Pattern:uint; param Cruise:float; param Fast:uint; param Z:float; param DX:float; param DY:float; param DZ:float;
+        hlsl="""
+            Instructions c;
+            c.Routes=uint4(min(N,2048u),Version,West,East);
+            c.Commands=uint4(Recruits,Retires,RetireTarget,Pick);
+            c.PickAndStep=float4(X,Y,max(Radius,0),clamp(Dt,0,.12));
+            c.Setup=uint4(Mode,Initial,Pattern,0); c.SpeedAndPickZ=float4(clamp(Cruise*(Fast!=0u ? 3. : 1.),0,450),Z,0,0);
+            c.PickDirection=float4(DX,DY,DZ,0);
+            Out[0]=c;
+        """;
+    }
+    hlslfun Roster {
+        read Input:buffer<Instructions>;
+        readwrite Persons:buffer<Villager>; readwrite Totals:buffer<uint4>; readwrite Focus:buffer<uint4>;
+        readwrite Seen:buffer<uint4>; readwrite Limit:counter; write WorkerN:counter; write PorterN:counter;
+        source=file("Villagers.hlsl"); entry=ManageRoster;
+    }
+    hlslfun Locate {
+        read Input:buffer<Instructions>; read Nodes:buffer<RouteNode>; read Previous:buffer<Villager>;
+        write ReadyOut:buffer<Villager>; source=file("Villagers.hlsl"); entry=LocateWalkers;
+    }
+    hlslfun ClearGrid {
+        threads=(64,1,1); write Bins:buffer<int4>;
+        hlsl="""Bins[Index]=0;""";
+    }
+    hlslfun Bin {
+        read Ready:buffer<Villager>; readwrite Bins:buffer<int4>;
+        source=file("Villagers.hlsl"); entry=CountNeighbours;
+    }
+    hlslfun Move {
+        read Input:buffer<Instructions>; read Ready:buffer<Villager>; read Cells:buffer<int4>; read Nodes:buffer<RouteNode>;
+        write Persons:buffer<Villager>; write WorkRows:buffer<DreamInstance>; write PortRows:buffer<DreamInstance>;
+        source=file("Villagers.hlsl"); entry=WalkAndDisplay;
+    }
+    hlslfun Report {
+        read Previous:buffer<Villager>; read TotalsIn:buffer<uint4>; read FocusIn:buffer<uint4>;
+        write ReportOut:buffer<CrowdStatus>; write Mark:buffer<DreamInstance>; write ReportN:counter;
+        source=file("Villagers.hlsl"); entry=PublishSelection;
+    }
+    on init {
+        pass Empty { run=ResetRoster; over=elements(People); Persons=People; Totals=Population; Focus=Selection;
+            Seen=Applied; Limit=Occupied; WorkerN=WorkerCount; PorterN=PorterCount; }
+    }
+    on tick {
+        pass ReadCommands { run=Pack; over=one; Out=InstructionsIn;
+            N=RouteCount; Version=RouteVersion; West=WestMarket; East=EastMarket;
+            Recruits=RecruitTotal; Retires=RetireTotal; RetireTarget=RetireId; Pick=PickSerial;
+            Mode=PickMode; X=PickX; Y=PickY; Radius=PickRadius; Dt=DeltaTime; Initial=InitialPopulation;
+            Pattern=CrowdPattern; Cruise=Speed; Fast=Hurry; Z=PickZ; DX=PickDX; DY=PickDY; DZ=PickDZ; }
+        pass ApplyRoster { run=Roster; over=one; Input=InstructionsIn; Persons=People; Totals=Population;
+            Focus=Selection; Seen=Applied; Limit=Occupied; WorkerN=WorkerCount; PorterN=PorterCount; }
+        pass FindRoute { run=Locate; over=elements(Occupied); Input=InstructionsIn; Nodes=Routes;
+            Previous=People; ReadyOut=Located; }
+        pass EmptyBins { run=ClearGrid; over=elements(Density); Bins=Density; }
+        pass CountBins { run=Bin; over=elements(Occupied); Ready=Located; Bins=Density; }
+        pass LocalTraffic { run=Move; over=elements(Occupied); Input=InstructionsIn; Ready=Located;
+            Cells=Density; Nodes=Routes; Persons=People; WorkRows=Workers; PortRows=Porters; }
+        pass ReportFocus { run=Report; over=one; Previous=People; TotalsIn=Population; FocusIn=Selection;
+            ReportOut=Reports; Mark=Highlight; ReportN=ReportCount; }
+    }
+    output WorkersView=instances(WorkerMesh,Workers,WorkerCount);
+    output PortersView=instances(PorterMesh,Porters,PorterCount);
+    output FocusView=instances(SelectionMesh,Highlight);
+    output Status=events(Reports,ReportCount,limit=1);
+}
