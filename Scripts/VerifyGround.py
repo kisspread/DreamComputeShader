@@ -26,6 +26,9 @@ def main():
     token = uuid.uuid4().hex[:10]
     test_level = "/Game/Dream/Validation_" + token
     test_mesh = "/Game/Dream/ValidationMesh_" + token
+    level_file = PROJECT / "Content" / (test_level.removeprefix("/Game/") + ".umap")
+    if level_file.exists() or ue.EditorAssetLibrary.does_asset_exist(test_level) or ue.EditorAssetLibrary.does_asset_exist(test_mesh):
+        raise FileExistsError(f"Ground test packages already exist for {token}")
     scratch = PROJECT / "Saved" / "Validation" / ("Shader_" + token + ".hlsl")
     try:
         if not levels.new_level(test_level):
@@ -118,10 +121,13 @@ def main():
         checks["existing_export_preserved"] = True
         return checks
     finally:
-        levels.load_level("/Engine/Maps/Entry")
+        if not levels.load_level("/Engine/Maps/Entry"):
+            raise RuntimeError("Could not unload the temporary ground map")
         for path in [test_mesh, test_level]:
             if ue.EditorAssetLibrary.does_asset_exist(path):
                 ue.EditorAssetLibrary.delete_asset(path)
+        # UE 5.8 can drop the world from the registry while its saved .umap remains on disk.
+        level_file.unlink(missing_ok=True)
         if scratch.exists():
             scratch.unlink()
 

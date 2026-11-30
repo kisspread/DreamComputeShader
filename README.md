@@ -1,6 +1,6 @@
 # DreamComputeShader
 
-面向 UE 5.7.3 / Win64 / D3D12 的 GPU 计算管线插件。用独立的 `.dcs` 编排资源、事件和计算阶段。绘制时可以使用已有网格的实例，也可以把计算生成的顶点、法线和索引直接接入 UE。计算代码支持内嵌 HLSL 和外部 HLSL 入口。
+面向 UE 5.8.4 / Win64 / D3D12 的 GPU 计算管线插件。用独立的 `.dcs` 编排资源、事件和计算阶段。绘制时可以使用已有网格的实例，也可以把计算生成的顶点、法线和索引直接接入 UE。计算代码支持内嵌 HLSL 和外部 HLSL 入口。
 
 本插件依赖 Compushady 与 UE 内置的 ProceduralMeshComponent。示例需要 Win64 D3D12 SM6。可直接打开 [DreamComputeShaderDemo](https://github.com/kisspread/DreamComputeShaderDemo) 中已配置依赖的工程。
 
@@ -36,7 +36,7 @@
 - **GPU 执行器**将计划提交给 RDG，处理资源访问、局部工作域、GPU counter 的间接派发、资源更新和持久状态。元素计数、线程组数和绘制实例数各自有明确用途。
 - **运行时和编辑器工具**提供样条采样、固定步进、GPU 实例、规则网格和地面编辑。[运行时头文件](Source/DreamComputeShader/Public) · [编辑器工具](Source/DreamComputeShaderEditor/Public)
 - **示例代码**位于 `DreamComputeShaderExamples`。可以从地形采样、路网输入，或水面网格恢复入手阅读。各关卡的 GameMode、操作面板和玩法规则也在这个模块中。[示例头文件](Source/DreamComputeShaderExamples/Public) · [实现](Source/DreamComputeShaderExamples/Private)
-- **开发与验证**用 UE 自动化和真实 D3D12 编辑器验证，也可以借助示例工程自带的 Unreal Bridge。Compushady 固定到上游提交 `0772e68`，保留 MIT 与第三方许可。GPU-PCG 的局部更新与常驻资源作为设计参照。
+- **开发与验证**用 UE 自动化和真实 D3D12 编辑器验证，也可以借助示例工程自带的 Unreal Bridge。Compushady 固定到上游提交 `c3ef833`，保留 MIT 与第三方许可。GPU-PCG 的局部更新与常驻资源作为设计参照。
 
 ## 从示例接入 C++
 

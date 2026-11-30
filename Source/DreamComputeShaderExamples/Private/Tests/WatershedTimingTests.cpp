@@ -40,7 +40,6 @@ bool TimedBlock(ADreamWatershed& River, double& MsPerStep)
     {
         const auto End=RHICreateRenderQuery(RQT_AbsoluteTime);
         Cmd.EndRenderQuery(End);
-        Cmd.SubmitCommandsHint();
         Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
         uint64 A=0, B=0;
         if (RHIGetRenderQueryResult(Begin,A,true) && RHIGetRenderQueryResult(End,B,true) && B>A)

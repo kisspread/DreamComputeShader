@@ -71,7 +71,7 @@ bool FDreamTriangleMeshTimings::RunTest(const FString&)
             ENQUEUE_RENDER_COMMAND(ArchStopTimestamp)([&Begin,&Microseconds](FRHICommandListImmediate& Cmd)
             {
                 auto End=RHICreateRenderQuery(RQT_AbsoluteTime); Cmd.EndRenderQuery(End);
-                Cmd.SubmitCommandsHint(); Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+                Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                 uint64 A=0,B=0;
                 if (RHIGetRenderQueryResult(Begin,A,true) && RHIGetRenderQueryResult(End,B,true) && B>A) Microseconds=double(B-A);
             });

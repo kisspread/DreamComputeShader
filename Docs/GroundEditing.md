@@ -1,6 +1,6 @@
 # 地面编辑器与旧 HLSL 笔刷接口
 
-UE 5.7.3 · Windows · D3D12 / SM6
+UE 5.8.4 · Windows · D3D12 / SM6
 
 独立的规则地面编辑器。一笔可以画道路、擦道路、堆高、压低或整平，结果能保存在关卡中，也能导出为 Static Mesh。管线默认使用 `plugin:Ground.dcs`。用户自定义的笔刷会在下一笔开始前重新检查，也可以手动重新加载。
 
@@ -55,12 +55,12 @@ float2 MyHeight(float2 state, DreamBrush b)
 - v0.1 提供具名、顺序执行的逐格点 HLSL pass 和固定的高度／路权重资源契约。v0.2 的通用资源和执行计划见 [独立 DSL 规范](PipelineLanguage.md)。
 - 编辑时材质从跨帧保留的 RGBA32F 纹理读取高度和道路权重，以顶点位移显示形状。编辑器使用已提交高度场拾取笔刷。松手后异步回读本笔的脏矩形。显式保存、需要最新地面的整平以及立即撤销可等待未完成提交。
 - 导出时生成真实网格。实时预览地面没有游戏物理碰撞。默认道路精度与格距有关，Grid Size 支持 2–1025。
-- 目标环境是本机 UE 5.7.3 Win64 的编辑器。发布包与其他 RHI／引擎版本需分别验证。
+- 目标环境是本机 UE 5.8.4 Win64 的编辑器。发布包与其他 RHI／引擎版本需分别验证。
 
 ## 工程结构与依赖
 
 - `Plugins/DreamComputeShader` 为主插件，包含运行时 GPU 后端、地面 Actor、可移植的默认笔刷和材质，以及编辑器模式和烘焙接口。
-- `Plugins/Compushady` 使用上游 CompushadyUnreal 提交 `0772e68` 的源码及其第三方依赖，保留随附 LICENSE 和第三方许可文件。Dream 用其 C++ 编译和反射 API 获得 RHI Shader，在 UE RDG 中执行。
+- `Plugins/Compushady` 使用上游 CompushadyUnreal 提交 `c3ef833` 的源码及其第三方依赖，保留随附 LICENSE 和第三方许可文件。Dream 用其 C++ 编译和反射 API 获得 RHI Shader，在 UE RDG 中执行。
 - `Plugins/UnrealBridge` 为演示工程的本地编辑器开发工具，可通过上游子模块中的 `Plugins/UnrealBridge/.claude/skills/unreal-bridge/scripts/bridge.py` 连接运行中的编辑器。主插件自身只声明 Compushady 与 ProceduralMeshComponent。
 - [插件脚本目录](../Scripts) 包含材质与样例地图生成、D3D12 回归和场景截图脚本。生成示例地图会检查同名资产，避免覆盖现有地图。
 - [实施计划](ImplementationPlan.md) 记录主要取舍。[验证记录](Validation.md) 记录实际检查。

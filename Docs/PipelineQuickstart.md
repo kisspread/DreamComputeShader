@@ -1,6 +1,6 @@
 # 从标准库开始
 
-在 UE 5.7.3 的 DreamGroundDemo 工程打开 `/DreamComputeShader/Examples/PipelineLab/L_SplineStairs` 或 `L_Crowd`。编辑器和运行时共用 `DreamPipelineActor`，由 Actor 的 Pipeline File 决定执行哪份程序。脚本保存在 `Plugins/DreamComputeShader/Pipelines`，Actor 的 `plugin:` 路径从这个目录解析。自定义脚本可以使用工程相对路径或绝对路径。
+在 UE 5.8.4 的 DreamGroundDemo 工程打开 `/DreamComputeShader/Examples/PipelineLab/L_SplineStairs` 或 `L_Crowd`。编辑器和运行时共用 `DreamPipelineActor`，由 Actor 的 Pipeline File 决定执行哪份程序。脚本保存在 `Plugins/DreamComputeShader/Pipelines`，Actor 的 `plugin:` 路径从这个目录解析。自定义脚本可以使用工程相对路径或绝对路径。
 
 ## 修改一条样条
 

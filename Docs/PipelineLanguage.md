@@ -112,10 +112,10 @@ Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定�
 ## 检查与执行计划
 
 ```powershell
-& "X:\UnrealEngine-5.6\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\DreamGroundDemo.uproject" -run=DreamPipeline -Source="Plugins/DreamComputeShader/Pipelines/SplineStairs.dcs" -Dump="Saved/SplineStairs.plan.txt" -nullrhi -unattended -nopause
+.\Scripts\dcs.ps1 dump .\Plugins\DreamComputeShader\Pipelines\SplineStairs.dcs
 ```
 
-`-Source` 和 `-Dump` 的相对路径基于外部工程根目录。返回 0 表示文本和资源连接校验成功，1 表示编译诊断，2 表示参数或输出路径错误。dump 中可看到各资源的容量/步长、事件、实际端口映射、内核组尺寸、工作范围和场景输出。运行时 Shader 字节码和 RHI 接口仍需用目标设备验证。
+从示例工程根目录运行。脚本根据 `.uproject` 的引擎关联调用 `DreamPipeline` commandlet，将日志和计划写入 `Saved/DCS`。返回 0 表示文本和资源连接校验成功，1 表示编译诊断，2 表示参数或输出路径错误。dump 中可看到各资源的容量/步长、事件、实际端口映射、内核组尺寸、工作范围和场景输出。运行时 Shader 字节码和 RHI 接口仍需用目标设备验证。
 
 布局哈希记录跨次调用的资源格式、容量和记录字段。公式、线程组尺寸、网格槽、输出绑定的变化会更新程序哈希，并保留布局兼容的 GPU 数据。例如已有实例可以同时接入两个不同的显示输出，模拟仍从当前帧继续。程序哈希包含整份 .dcs 和引用的外部 HLSL；改变持久资源记录的含义（即使字节数相同）会改变布局哈希，调用者需要显式重建或迁移。解释失败时保留已有的执行计划。
 

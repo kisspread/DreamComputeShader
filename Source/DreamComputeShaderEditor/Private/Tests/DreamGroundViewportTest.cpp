@@ -181,7 +181,14 @@ bool CheckFishCursor(FAutomationTestBase& Test, UWorld* World, FViewport& Viewpo
     {
         Fish->Destroy();
         RouteCursor(OldCursor);
-        Slate.SetUserFocus(0, OldFocus);
+        if (OldFocus.IsValid())
+        {
+            Slate.SetUserFocus(0, OldFocus);
+        }
+        else
+        {
+            Slate.ClearUserFocus(0);
+        }
         if (!bWasActive) Slate.ProcessApplicationActivationEvent(false);
     };
 

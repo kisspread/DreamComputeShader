@@ -62,7 +62,6 @@ bool Measure(FAutomationTestBase& Test, ADreamTownTraffic& Sim, int32 Count, boo
     }
     ENQUEUE_RENDER_COMMAND(MarketReadTimers)([&Times](FRHICommandListImmediate& Cmd)
     {
-        Cmd.SubmitCommandsHint();
         Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
         for (auto& S:Times)
         {

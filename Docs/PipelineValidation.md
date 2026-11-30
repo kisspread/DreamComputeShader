@@ -1,8 +1,15 @@
 # DreamComputeShader v0.2 验证记录
 
-2026-11-28。主工程 DreamGroundDemo，UE 5.7.3 源码构建，RTX 3090 Ti，D3D12 SM6。常规检查 15 FPS。发布运行时 DLL 的 SHA-256 为 `073273e0fc3adfc133495b38a2fa6ab03274b3a97dab57321a982b74d7b56a28`。
+## UE 5.8.4 迁移验证（2026-11-30）
 
-## 验收矩阵
+Win64 源码引擎，RTX 3090 Ti，D3D12 SM6。编辑器目标编译通过，游戏目标下的 DreamGroundDemo、DreamComputeShader、DreamComputeShaderExamples 和 Compushady 运行时模块也已编译。验收使用 15 FPS 的编辑器和 PIE。
+
+- 22 项 UE 原生功能测试通过，涵盖 DSL、GPU 调度与状态、拱墙、鱼群输入、城镇笔刷等。报告保存在工程的 `Saved/Validation/UE584/Native/index.json`。
+- 13 组编辑器与场景回归通过，涵盖样条、地面、实例与索引绘制、盆栽车间、城镇、浅水、布料和静态网格导出。相同文件大小和时间戳下修改 DSL 后，编辑器自动载入了新算法，GPU 结果随之变化。各项数值保存在 `Saved/Validation/UE584/details.json`。
+
+## UE 5.7.3 初版验收矩阵
+
+2026-11-28。主工程 DreamGroundDemo，UE 5.7.3 源码构建，RTX 3090 Ti，D3D12 SM6。常规检查 15 FPS。发布运行时 DLL 的 SHA-256 为 `073273e0fc3adfc133495b38a2fa6ab03274b3a97dab57321a982b74d7b56a28`。
 
 | 要求 | 实测证据 |
 |---|---|

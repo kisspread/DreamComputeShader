@@ -88,6 +88,9 @@ def main():
     before_dll = dll_hash()
     token = uuid.uuid4().hex[:10]
     qa_map = "/Game/Dream/PipelineCheck_" + token
+    map_file = ROOT / "Content" / (qa_map.removeprefix("/Game/") + ".umap")
+    if map_file.exists() or ue.EditorAssetLibrary.does_asset_exist(qa_map):
+        raise FileExistsError(f"Pipeline test map already exists: {qa_map}")
     source = ROOT / "Saved" / "Validation" / ("CustomPipeline_" + token + ".dcs")
     raw = source.with_suffix(".hlsl")
     crowd_edit = source.with_name("ExtraOutput_" + token + ".dcs")
@@ -258,21 +261,33 @@ def main():
         source.write_text(source.read_text(encoding="utf-8").replace("V[Index]+=2;", "V[Index]+=9;"),encoding="utf-8")
         os.utime(source,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
         prev=0
-        deadline=time.monotonic()+8
-        while time.monotonic()<deadline:
-            yield
-            exp.step_simulation(0.01)
-            current=exp.inspect_integers("Values")[0]
-            if current-prev==9: break
-            prev=current
-        else: raise AssertionError("Source poll did not adopt same-size same-stamp DSL edit")
+        # A background editor suppresses realtime viewport ticks while this setting is enabled.
+        # Temporarily give the offscreen test the same actor ticks as a foreground realtime viewport.
+        perf = ue.get_default_object(ue.load_class(None, "/Script/UnrealEd.EditorPerformanceSettings"))
+        throttle = "bThrottleCPUWhenNotForeground"
+        saved_throttle = perf.get_editor_property(throttle)
+        silent = ue.PropertyAccessChangeNotifyMode.NEVER
+        perf.set_editor_property(throttle, False, notify_mode=silent)
+        try:
+            deadline=time.monotonic()+8
+            while time.monotonic()<deadline:
+                yield
+                exp.step_simulation(0.01)
+                current=exp.inspect_integers("Values")[0]
+                if current-prev==9: break
+                prev=current
+            else: raise AssertionError("Source poll did not adopt same-size same-stamp DSL edit")
+        finally:
+            perf.set_editor_property(throttle, saved_throttle, notify_mode=silent)
         checks["automatic_dcs_reload_without_apply"]=True
         require(dll_hash()==before_dll,"frozen_plugin_sha256",before_dll)
         return checks
     finally:
-        levels.load_level("/Engine/Maps/Entry")
+        if not levels.load_level("/Engine/Maps/Entry"):
+            raise RuntimeError("Could not unload the temporary pipeline map")
         if ue.EditorAssetLibrary.does_asset_exist(qa_map):
             ue.EditorAssetLibrary.delete_asset(qa_map)
+        map_file.unlink(missing_ok=True)
         source.unlink(missing_ok=True)
         raw.unlink(missing_ok=True)
         crowd_edit.unlink(missing_ok=True)

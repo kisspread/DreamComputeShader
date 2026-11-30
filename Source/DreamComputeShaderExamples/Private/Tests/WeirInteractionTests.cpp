@@ -147,7 +147,7 @@ bool FWeirSolverTimings::RunTest(const FString&)
             ENQUEUE_RENDER_COMMAND(WeirFinishTimer)([&Begin,&Millis](FRHICommandListImmediate& Cmd)
             {
                 auto End=RHICreateRenderQuery(RQT_AbsoluteTime);Cmd.EndRenderQuery(End);
-                Cmd.SubmitCommandsHint();Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+                Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                 uint64 B=0,E=0;
                 if (RHIGetRenderQueryResult(Begin,B,true) && RHIGetRenderQueryResult(End,E,true) && E>B)
                     Millis=double(E-B)/1000.;
