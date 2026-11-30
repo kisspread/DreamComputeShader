@@ -7,6 +7,44 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamProgramInstances,"DreamComputeShader.DCS.GPU.ProgramInstances",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamProgramInstances::RunTest(const FString&)
+{
+    const FString Source=TEXT(R"DCS(pipeline Parts {
+        param Value:uint=0;
+        state Result:buffer<uint>(capacity=1);
+        hlslfun Emit {threads=(1,1,1); param V:uint; write Out:buffer<uint>; hlsl="""Out[0]=V;""";}
+        on build {pass Apply {run=Emit;over=one;V=Value;Out=Result;}}
+    })DCS");
+    FDreamPipelinePlan Plan;
+    FDreamPipelineGPU Template;
+    FString Error;
+    if (!DreamPipelineLanguage::CompileText(TEXT("Parts.dcs"),Source,Plan,Error) || !Template.LoadPlan(Plan,Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    FDreamPipelineGPU First=Template.CreateInstance(),Second=Template.CreateInstance();
+    TestTrue(TEXT("Both reference the same compiled plan"),First.GetPlan()==Second.GetPlan());
+    TestTrue(TEXT("Persistent storage is independent"),First.GetRenderState()!=Second.GetRenderState());
+    FDreamPipelineInvocation Work;
+    Work.Trigger=TEXT("build");
+    Work.Scalars.Add(TEXT("Value"),37);
+    if (!First.Execute(Work,Error)) {AddError(Error);return false;}
+    Work.Scalars[TEXT("Value")]=69;
+    if (!Second.Execute(Work,Error)) {AddError(Error);return false;}
+    for (const auto* Instance : {&First,&Second})
+    {
+        TArray<uint8> Bytes;
+        if (!Instance->SnapshotSync(TEXT("Result"),Bytes,Error) || Bytes.Num()!=sizeof(uint32)) {AddError(Error);return false;}
+        uint32 Value;
+        FMemory::Memcpy(&Value,Bytes.GetData(),sizeof(Value));
+        TestEqual(TEXT("Sibling dispatch preserves this instance's value"),Value,Instance==&First ? 37u : 69u);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamBufferDimensions, "DreamComputeShader.DCS.GPU.LogicalDimensions",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
 bool FDreamBufferDimensions::RunTest(const FString&)

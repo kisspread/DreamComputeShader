@@ -347,6 +347,13 @@ uint32 FDreamPipelineRenderState::GetCapacity_RenderThread(FName Name) const
 FDreamPipelineGPU::FDreamPipelineGPU() : State(MakeShared<FDreamPipelineRenderState, ESPMode::ThreadSafe>())
 {
 }
+FDreamPipelineGPU FDreamPipelineGPU::CreateInstance() const
+{
+    check(IsInGameThread());
+    FDreamPipelineGPU Instance;
+    Instance.Program = Program;
+    return Instance;
+}
 const FDreamPipelinePlan* FDreamPipelineGPU::GetPlan() const
 {
     return Program ? &Program->Plan : nullptr;
