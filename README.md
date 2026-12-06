@@ -21,6 +21,10 @@
 | `/DreamComputeShader/Examples/PipelineLab/L_StonewaterReach` | [山溪求解](Pipelines/Watershed.dcs) · [操作与复刻范围](Docs/StonewaterReach.md) | 双泉汇流、岩阶跌水、闸前蓄水和湿滩。按 G 开闸，T / Y 控制水源，R 从干地放水，Tab 检查活跃 tile。 |
 | `/DreamComputeShader/Examples/PipelineLab/L_ArchWorkshop` | [拱墙管线](Pipelines/ArchWorkshop.dcs) · [网格接法与验证](Docs/ArchWorkshop.md) | 按 O 开关石墙拱洞，用左右键移动洞口，从背面看穿墙体。B 让墙身弯曲，V 直接从当前几何测量表面积与体积。 |
 
+### 体积云计算示例
+
+[Cloud Surfing 管线](Pipelines/CloudSurfing/README.md) 用同一份 `.dcs` 编排五个计算阶段，读取二维天气图和三个带 mip 的 `UVolumeTexture`，依次完成大气查找、云光线步进与时域重投影，输出可供 UE 材质合成的云层。示例附带从上游源码烘焙纹理的脚本和宿主资源绑定说明。
+
 ### 试一次源码热更新
 
 1. 在样条地图选择带有 Path 的 **Dream Pipeline Actor**，查看 Pipeline File 和 Last Work。建议把预设拷到工程自建目录，通过 Pipeline File 指向副本。

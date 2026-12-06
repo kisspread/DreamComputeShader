@@ -1,0 +1,83 @@
+// Cloud Surfing's classic cloud renderer. See LICENSE.CloudSurfing.txt.
+pipeline CloudSurfing {
+    // Current and previous cameras, scene settings and history state. See README.md.
+    input ViewData:buffer<float4>(capacity=11);
+    input Weather:texture2d<float4>(size=external);
+    input Shape:texture3d<float4>(size=external);
+    input Worley:texture3d<float4>(size=external);
+    input Detail:texture3d<float4>(size=external);
+
+    state AtmosphereTrans:texture2d<float4>(size=(256,64));
+    state AtmosphereMS:texture2d<float4>(size=(32,32));
+    temp AtmosphereSky:texture2d<float4>(size=(256,160));
+    // A pair of color and depth targets is swapped by the host after each frame.
+    input PreviousCloud:texture2d<float4>(size=external);
+    input PreviousDepth:texture2d<float>(size=external);
+    state CloudRaw:texture2d<float4>(size=external);
+    state CloudDepth:texture2d<float>(size=external);
+    state CloudFrame:texture2d<float4>(size=external);
+
+    hlslfun BakeTrans {
+        write OutLut:texture2d<float4>;
+        source=file("CloudAtmosphere.hlsl"); entry=BakeTransCS;
+    }
+    hlslfun BakeMulti {
+        read TransLut:texture2d<float4>;
+        write OutLut:texture2d<float4>;
+        source=file("CloudAtmosphere.hlsl"); entry=BakeMSCS;
+    }
+    hlslfun BakeSky {
+        read Camera:buffer<float4>;
+        read TransLut:texture2d<float4>;
+        read MultiLut:texture2d<float4>;
+        write OutLut:texture2d<float4>;
+        source=file("CloudAtmosphere.hlsl"); entry=BakeSkyCS;
+    }
+    hlslfun MarchCloud {
+        read ViewData:buffer<float4>;
+        read Weather:texture2d<float4>;
+        read Shape:texture3d<float4>;
+        read Worley:texture3d<float4>;
+        read Detail:texture3d<float4>;
+        read AtmosphereTrans:texture2d<float4>;
+        read AtmosphereSky:texture2d<float4>;
+        write CloudRaw:texture2d<float4>;
+        write CloudDepth:texture2d<float>;
+        source=file("CloudSurfing.hlsl"); entry=MarchCloudCS;
+    }
+    hlslfun TemporalResolve {
+        read ViewData:buffer<float4>;
+        read CloudRaw:texture2d<float4>;
+        read CloudDepth:texture2d<float>;
+        read PreviousCloud:texture2d<float4>;
+        read PreviousDepth:texture2d<float>;
+        write CloudFrame:texture2d<float4>;
+        source=file("CloudTemporal.hlsl"); entry=ResolveCloudCS;
+    }
+
+    on init {
+        pass AtmosphereTransmittance {
+            run=BakeTrans; over=elements(AtmosphereTrans); OutLut=AtmosphereTrans;
+        }
+        pass AtmosphereMultipleScattering {
+            run=BakeMulti; over=elements(AtmosphereMS);
+            TransLut=AtmosphereTrans; OutLut=AtmosphereMS;
+        }
+    }
+    on tick {
+        pass AtmosphereSkyRadiance {
+            run=BakeSky; over=elements(AtmosphereSky);
+            Camera=ViewData; TransLut=AtmosphereTrans; MultiLut=AtmosphereMS; OutLut=AtmosphereSky;
+        }
+        pass CloudRayMarch {
+            run=MarchCloud; over=elements(CloudRaw);
+            ViewData=ViewData; Weather=Weather; Shape=Shape; Worley=Worley; Detail=Detail;
+            AtmosphereTrans=AtmosphereTrans; AtmosphereSky=AtmosphereSky; CloudRaw=CloudRaw; CloudDepth=CloudDepth;
+        }
+        pass ResolveCloudHistory {
+            run=TemporalResolve; over=elements(CloudFrame);
+            ViewData=ViewData; CloudRaw=CloudRaw; CloudDepth=CloudDepth; CloudFrame=CloudFrame;
+            PreviousCloud=PreviousCloud; PreviousDepth=PreviousDepth;
+        }
+    }
+}
