@@ -99,6 +99,7 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
         FName Pass, Trigger, Counter;
         FIntVector Origin, Extent, Groups;
         bool bGroupCount = false;
+        bool bResolveAssetExtent = false;
     };
     TArray<FSubmittedPass> LastSubmitted;
 };

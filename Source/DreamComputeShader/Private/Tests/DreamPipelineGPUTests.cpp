@@ -2,12 +2,14 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/VolumeTexture.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
+#include "RenderingThread.h"
 #include "TextureResource.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamProgramInstances,"DreamComputeShader.DCS.GPU.ProgramInstances",
@@ -186,6 +188,156 @@ bool FDreamExternalAssetTextures::RunTest(const FString&)
     )HLSL");
     TestFalse(TEXT("An external shader must use the declared volume dimension"), GPU.LoadPlan(Plan, Error));
     TestTrue(TEXT("The diagnostic names the expected 3D type"), Error.Contains(TEXT("Texture3D<float4>")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTextureDispatchExtent, "DreamComputeShader.DCS.GPU.TextureDispatchExtent",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamTextureDispatchExtent::RunTest(const FString&)
+{
+    const FString Source = TEXT(R"DCS(pipeline TextureExtent {
+        input Texture : texture2d<float4>(size=external);
+        state Whole : buffer<uint4>(capacity=16);
+        state Patch : buffer<uint4>(capacity=16);
+        hlslfun ReadExtent {
+            threads=(2,2,1);
+            read Image : texture2d<float4>;
+            write Out : buffer<uint4>;
+            hlsl="""
+                uint Width, Height;
+                Image.GetDimensions(Width, Height);
+                Out[Index] = uint4(Width, Height, ActiveCount, Cell.x + Cell.y * Width + 1);
+            """;
+        }
+        on tick {
+            pass Full { run=ReadExtent; over=elements(Texture); Image=Texture; Out=Whole; }
+            pass Dirty { run=ReadExtent; over=rect(Edit,1); Image=Texture; Out=Patch; }
+        }
+    })DCS");
+    FDreamPipelinePlan Plan;
+    FDreamPipelineGPU Template;
+    FString Error;
+    if (!DreamPipelineLanguage::CompileText(TEXT("TextureExtent.dcs"), Source, Plan, Error) || !Template.LoadPlan(Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+
+    const auto Check = [&](const FDreamPipelineGPU& GPU, FName Buffer, int32 Last, FUintVector4 Expected, bool bClipped)
+    {
+        TArray<uint8> Bytes;
+        if (!GPU.SnapshotSync(Buffer, Bytes, Error))
+        {
+            AddError(Error);
+            return false;
+        }
+        FUintVector4 Rows[16];
+        if (!TestEqual(TEXT("Read back the dispatch results"), Bytes.Num(), int32(sizeof(Rows))))
+            return false;
+        FMemory::Memcpy(Rows, Bytes.GetData(), sizeof(Rows));
+        TestTrue(TEXT("The last texel matches the SRV extent, work count and row pitch"), Rows[Last] == Expected);
+        if (bClipped)
+            TestTrue(TEXT("The dirty rectangle leaves the first texel untouched"), Rows[0] == FUintVector4(0,0,0,0));
+        return true;
+    };
+
+    uint8 SmallPixels[2 * 4] = {};
+    uint8 LargePixels[5 * 3 * 4] = {};
+    UTexture2D* Small = UTexture2D::CreateTransient(2, 1, PF_R8G8B8A8, NAME_None, SmallPixels);
+    UTexture2D* Large = UTexture2D::CreateTransient(5, 3, PF_R8G8B8A8, NAME_None, LargePixels);
+    if (!TestNotNull(TEXT("Small asset"), Small) || !TestNotNull(TEXT("Large asset"), Large))
+        return false;
+    FTextureResource* Bound = Small->GetResource();
+    FTextureResource* Replacement = Large->GetResource();
+    if (!TestNotNull(TEXT("Bound texture resource"), Bound) || !TestNotNull(TEXT("Replacement texture resource"), Replacement))
+        return false;
+    FDreamPipelineGPU AssetGPU = Template.CreateInstance();
+    FDreamPipelineInvocation Work;
+    Work.Trigger = TEXT("tick");
+    Work.Rects.Add(TEXT("Edit"), FIntRect(2, 1, 5, 3));
+    Work.ExternalInputTextures.Add(TEXT("Texture"), Small);
+    // Model a streaming replacement arriving on the render thread before the submission runs.
+    ENQUEUE_RENDER_COMMAND(DcsTestReplaceTexture)([Bound, Replacement](FRHICommandListImmediate&)
+    {
+        Swap(Bound->TextureRHI, Replacement->TextureRHI);
+    });
+    const bool bAssetSubmitted = AssetGPU.Execute(Work, Error);
+    ENQUEUE_RENDER_COMMAND(DcsTestRestoreTexture)([Bound, Replacement](FRHICommandListImmediate&)
+    {
+        Swap(Bound->TextureRHI, Replacement->TextureRHI);
+    });
+    if (!bAssetSubmitted)
+    {
+        AddError(Error);
+        return false;
+    }
+    if (!Check(AssetGPU, TEXT("Whole"), 14, FUintVector4(5,3,15,15), false) ||
+        !Check(AssetGPU, TEXT("Patch"), 14, FUintVector4(5,3,12,15), true))
+        return false;
+
+    UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(GetTransientPackage());
+    Target->bCanCreateUAV = false;
+    Target->InitCustomFormat(3, 2, PF_A32B32G32R32F, true);
+    FDreamPipelineGPU RenderTargetGPU = Template.CreateInstance();
+    Work.ExternalInputTextures.Reset();
+    Work.ExternalTextures.Add(TEXT("Texture"), Target);
+    if (!RenderTargetGPU.Execute(Work, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    return Check(RenderTargetGPU, TEXT("Whole"), 5, FUintVector4(3,2,6,6), false) &&
+        Check(RenderTargetGPU, TEXT("Patch"), 5, FUintVector4(3,2,4,6), true);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSamplerBinding, "DreamComputeShader.DCS.GPU.SamplerBinding",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamSamplerBinding::RunTest(const FString&)
+{
+    const FString Source = TEXT(R"DCS(pipeline SamplerSlot {
+        input Texture : texture2d<float4>(size=external);
+        state Result : buffer<float4>(capacity=1);
+        hlslfun ReadImage {
+            threads=(1,1,1);
+            read Image : texture2d<float4>;
+            write Out : buffer<float4>;
+            hlsl=""" Out[0] = Image.SampleLevel(DcsLinearWrap, float2(0,0), 0); """;
+        }
+        on tick { pass Sample { run=ReadImage; over=one; Image=Texture; Out=Result; } }
+    })DCS");
+    FDreamPipelinePlan Plan;
+    FDreamPipelineGPU GPU;
+    FString Error;
+    if (!DreamPipelineLanguage::CompileText(TEXT("SamplerSlot.dcs"), Source, Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    auto& Kernel = Plan.Kernels[0];
+    Kernel.bExternal = true;
+    Kernel.Entry = TEXT("Main");
+    Kernel.SourceFile = TEXT("SamplerSlot.hlsl");
+    const FString External = TEXT(R"HLSL(
+        SamplerState DcsLinearWrap : register(s0);
+        Texture2D<float4> Image;
+        RWStructuredBuffer<float4> Out;
+        [numthreads(1,1,1)] void Main() { Out[0] = Image.SampleLevel(DcsLinearWrap, float2(0,0), 0); }
+    )HLSL");
+    Kernel.Source = External;
+    if (!GPU.LoadPlan(Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    Plan.ProgramHash += TEXT("/wrong-slot");
+    Kernel.Source = External.Replace(TEXT("register(s0)"), TEXT("register(s3)"));
+    TestFalse(TEXT("A nonzero sampler slot is rejected"), GPU.LoadPlan(Plan, Error));
+    TestTrue(TEXT("Wrong-slot diagnostic identifies s0"), Error.Contains(TEXT("register(s0)")));
+    Plan.ProgramHash += TEXT("/comparison");
+    Kernel.Source = External.Replace(TEXT("SamplerState"), TEXT("SamplerComparisonState"))
+        .Replace(TEXT("SampleLevel"), TEXT("SampleCmpLevelZero"));
+    TestFalse(TEXT("A comparison sampler cannot stand in for the regular sampler"), GPU.LoadPlan(Plan, Error));
+    TestTrue(TEXT("Wrong-type diagnostic identifies the comparison sampler"), Error.Contains(TEXT("SamplerComparisonState")));
     return true;
 }
 

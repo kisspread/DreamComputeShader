@@ -93,7 +93,7 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 
 把 `input Density : texture3d<float4>(size=external);` 连接到 `read Volume : texture3d<float4>;`，并在 `BindSimulationResources` 中通过 `Invocation.ExternalVolumeTextures.Add(TEXT("Density"), VolumeTexture);` 提供已创建渲染资源的 `UVolumeTexture`。普通二维资产使用 `Invocation.ExternalInputTextures.Add(TEXT("Weather"), WeatherTexture);`。每次提交都要提供所声明的外部纹理，二维 Render Target 仍通过 `Invocation.ExternalTextures` 绑定。
 
-体纹理端口使用 HLSL 的 `Texture3D<T>`，可以 `Volume.Load(int4(x, y, z, mip))`，也可以 `Volume.SampleLevel(DcsLinearWrap, uvw, lod)`。`DcsLinearWrap` 在三轴循环寻址，并在线性插值体素和相邻 mip 后返回结果，二维纹理也可共用。内嵌正文可以直接使用它，完整外部入口需声明 `SamplerState DcsLinearWrap;` 及对应的 `Texture3D<T>` 端口。`Volume.GetDimensions(mip, width, height, depth, levels)` 返回绑定视图的实际尺寸和 mip 数。体积输入使用具名的其它派发资源、`fixed(x,y,z)` 或 `one` 确定工作范围。
+体纹理端口使用 HLSL 的 `Texture3D<T>`，可以 `Volume.Load(int4(x, y, z, mip))`，也可以 `Volume.SampleLevel(DcsLinearWrap, uvw, lod)`。`DcsLinearWrap` 在三轴循环寻址，并在线性插值体素和相邻 mip 后返回结果，二维纹理也可共用。内嵌正文可以直接使用它。完整外部入口声明 `SamplerState DcsLinearWrap : register(s0);`，并声明相应的纹理端口。`s0` 是唯一的采样器槽。`Volume.GetDimensions(mip, width, height, depth, levels)` 返回绑定视图的实际尺寸和 mip 数。体积输入使用具名的其它派发资源、`fixed(x,y,z)` 或 `one` 确定工作范围。
 
 资产的 float 端口支持归一化与浮点纹理格式。整数端口使用对应的整数像素格式。采样遵循 UE 资产的 sRGB 设置和当前驻留的 mip，存储数值场时使用线性纹理资产。
 
@@ -114,6 +114,8 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 当前接口用明确的前后两个持久状态或工作 Buffer 表达帧之间的计算。例如一阶段读旧状态写新状态，下一阶段把结果发布到渲染所读的 Buffer。同一管线可以保留多份独立实例，每份各自拥有其缓冲与参数。
 
 `groups` 的内嵌正文可读 `GroupId`、`GroupThreadId`（uint3）、`GroupLane`（uint）和 `ActiveCount`（有效组数）。`Index` 是按组展平的线程索引。间接命令的 X 维取钳制后的计数、Y/Z 均为 1；每组的 `numthreads` 可以是多维的。多道 pass 使用同一未改写的计数与换算宽度时共用间接参数。写计数后会重新生成参数。完整外部入口直接使用 HLSL 系统语义。宿主 Actor 的 `RunCustomEvent(name)` 可触发例如 `on restore` 的自定义事件，初始化、逐帧和输入更新继续使用各自的现有入口。
+
+当 `elements` 以 `UTexture2D` 资产为范围，或 `rect` 需要根据资产裁剪时，渲染线程使用同一提交所绑定的 SRV 尺寸来派发。纹理流送替换资源后，着色器和派发会一起使用新尺寸。提交诊断将此类范围标记为 `asset SRV`。
 
 Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定步长累计推进；没有 CPU 事件订阅或单次读回请求时，宿主把同一帧的多个子步作为一个 RDG 图提交。按下/松开计数在首个子步消费，按住状态传给每个子步。`MaxCatchUpSteps` 限制单帧补步数，超出部分由 `DroppedSimulationSeconds` 记录。`StepSimulation(dt)` 保持“一次显式步进”的语义。
 

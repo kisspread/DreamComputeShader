@@ -20,7 +20,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogDreamPipelineGPU, Log, All);
 namespace DreamGraph
 {
 constexpr int MaxBindings = 32;
-constexpr int MaxSamplers = 16;
 struct FStage
 {
     FComputeShaderRHIRef Shader;
@@ -57,7 +56,17 @@ struct FWork
     int32 RowPitch = 0;
     FName Counter;
     int32 Limit = 1;
+    bool bResolveAssetExtent = false;
+    FIntRect RequestedRect = FIntRect(0, 0, 0, 0);
+    FIntPoint StaticRectBounds = FIntPoint::ZeroValue;
 };
+
+struct FAssetTexture
+{
+    FTextureResource* Resource;
+    FTextureRHIRef Texture;
+};
+using FAssetTextures = TMap<FName, FAssetTexture>;
 
 FString StageKey(FName Name, bool bIndirect, EDreamDomainKind Domain)
 {
@@ -105,7 +114,7 @@ bool AssetTextureFormatMatches(EPixelFormat Format, const FString& ElementType)
 
 template <typename TTexture>
 bool CaptureAssetTextures(const FDreamPipelinePlan& Plan, const TMap<FName, TTexture*>& Textures,
-                          EDreamResourceKind Kind, TMap<FName, FTextureResource*>& Out, FString& Error)
+                          EDreamResourceKind Kind, FAssetTextures& Out, FString& Error)
 {
     for (const auto& Pair : Textures)
     {
@@ -131,7 +140,7 @@ bool CaptureAssetTextures(const FDreamPipelinePlan& Plan, const TMap<FName, TTex
             return false;
         }
         // Texture resource init/release commands are ordered with this submission on the render thread.
-        Out.Add(Pair.Key, Resource);
+        Out.Add(Pair.Key, FAssetTexture{Resource, {}});
     }
     return true;
 }
@@ -159,7 +168,7 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
         if (Port.Access == EDreamPortAccess::Param)
             Text += FString::Printf(TEXT("%s %s : packoffset(c%d.x);\n"), *Port.ElementType, *Port.Name.ToString(), Param++);
     Text += TEXT("};\n");
-    Text += TEXT("SamplerState DcsLinearWrap;\n");
+    Text += TEXT("SamplerState DcsLinearWrap : register(s0);\n");
     for (const FDreamKernelPort& Port : Kernel.Ports)
     {
         if (Port.Access == EDreamPortAccess::Param)
@@ -220,14 +229,19 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
         return true;
     }
     Out.CompilationSignature = MoveTemp(Signature);
-    Out.Shader = Compushady::Utils::CreateComputeShaderFromHLSL(Text, K.bExternal ? K.Entry : TEXT("DreamKernelMain"),
-                                                                Out.Reflection, Out.Threads, Error);
-    if (!Out.Shader)
+    const FString Entry = K.bExternal ? K.Entry : TEXT("DreamKernelMain");
+    auto Compile = [&]()
     {
+        Out.Reflection = {};
+        Out.Shader = Compushady::Utils::CreateComputeShaderFromHLSL(Text, Entry, Out.Reflection, Out.Threads, Error);
+        if (Out.Shader)
+            return true;
         Error = FString::Printf(TEXT("%s:%d:%d: kernel %s compilation failed\n%s"), *K.Span.File, K.Span.Line, K.Span.Column,
                                 *K.Name.ToString(), *Error);
         return false;
-    }
+    };
+    if (!Compile())
+        return false;
     if ((!K.bExternal || K.bThreadsSpecified) && Out.Threads != K.Threads)
     {
         Error = FString::Printf(TEXT("%s:%d: kernel %s declares %s but bytecode uses %s"), *K.Span.File, K.Span.Line,
@@ -247,12 +261,18 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
         }
     if (Out.Reflection.Samplers.Num() > 1 || Out.Reflection.Samplers.ContainsByPredicate([](const auto& Binding)
         {
-            return !Binding.Name.Equals(TEXT("DcsLinearWrap"), ESearchCase::CaseSensitive) ||
-                Binding.SlotIndex < 0 || Binding.SlotIndex >= MaxSamplers;
+            return !Binding.Name.Equals(TEXT("DcsLinearWrap"), ESearchCase::CaseSensitive) || Binding.SlotIndex != 0;
         }))
     {
-        Error = TEXT("The only pipeline sampler is DcsLinearWrap, in a slot from 0 through 15");
+        Error = K.Name.ToString() + TEXT(": the only pipeline sampler is DcsLinearWrap at register(s0)");
         return false;
+    }
+    if (K.bExternal && !Out.Reflection.Samplers.IsEmpty())
+    {
+        // Reflection only gives the binding name and slot. Type-check the external declaration after finding it.
+        Text += TEXT("\n#undef DcsLinearWrap\nvoid DcsCheckSamplerType() { SamplerState DcsExpectedSampler = DcsLinearWrap; }\n");
+        if (!Compile())
+            return false;
     }
     int32 Params = 0;
     for (const FDreamKernelPort& Port : K.Ports)
@@ -489,18 +509,75 @@ bool FDreamPipelineGPU::LoadPlan(const FDreamPipelinePlan& Plan, FString& Error,
 }
 namespace DreamGraph
 {
-FIntPoint SizeOf(const FDreamResourceDecl& R, const FDreamPipelineInvocation& In)
+FIntPoint StaticTextureSize(const FDreamResourceDecl& R, const FDreamPipelineInvocation& In)
 {
     if (auto* const* RT = In.ExternalTextures.Find(R.Name); RT && *RT)
         return FIntPoint((*RT)->SizeX, (*RT)->SizeY);
-    if (auto* const* Asset = In.ExternalInputTextures.Find(R.Name); Asset && *Asset)
-    {
-        const UTexture2D* Texture = *Asset;
-        const int32 ResidentMips = Texture->GetNumResidentMips();
-        const int32 FirstMip = ResidentMips > 0 ? FMath::Clamp(Texture->GetNumMips() - ResidentMips, 0, 30) : 0;
-        return FIntPoint(FMath::Max(1, Texture->GetSizeX() >> FirstMip), FMath::Max(1, Texture->GetSizeY() >> FirstMip));
-    }
     return R.Size;
+}
+
+bool ClipWorkRect(FWork& W, const FIntRect& Rect, FIntPoint Bounds, const FDreamPassDomain& Domain, FString& Error)
+{
+    if (Bounds.X <= 0 || Bounds.Y <= 0 || int64(Bounds.X) * Bounds.Y > MAX_int32)
+    {
+        Error = TEXT("Rect requires a finite backing grid. Bind a texture or set RectGridSizes for ") + Domain.Source.ToString();
+        return false;
+    }
+    W.RowPitch = Bounds.X;
+    W.Origin.X = FMath::Clamp<int64>(int64(Rect.Min.X) - Domain.Expand, 0, Bounds.X);
+    W.Origin.Y = FMath::Clamp<int64>(int64(Rect.Min.Y) - Domain.Expand, 0, Bounds.Y);
+    W.Extent.X = FMath::Clamp<int64>(int64(Rect.Max.X) + Domain.Expand, 0, Bounds.X) - W.Origin.X;
+    W.Extent.Y = FMath::Clamp<int64>(int64(Rect.Max.Y) + Domain.Expand, 0, Bounds.Y) - W.Origin.Y;
+    return true;
+}
+
+bool HasWork(const FWork& W)
+{
+    return W.Extent.X > 0 && W.Extent.Y > 0 && W.Extent.Z > 0;
+}
+
+bool ValidateDispatch(const FDreamCompiledGraph& Graph, const FDreamPassDecl& Pass, FWork& W, FString& Error)
+{
+    const int64 Plane = int64(W.Extent.X) * W.Extent.Y;
+    if (Plane > MAX_int32 || Plane * W.Extent.Z > MAX_int32)
+    {
+        Error = TEXT("Work domain too large: ") + Pass.Name.ToString();
+        return false;
+    }
+    W.Limit = int32(Plane * W.Extent.Z);
+    const auto& Stage = Graph.Stages.FindChecked(StageKey(Pass.Kernel, !W.Counter.IsNone(), Pass.Domain.Kind));
+    const FIntVector Groups = Pass.Domain.Kind == EDreamDomainKind::Groups ? W.Extent : FComputeShaderUtils::GetGroupCount(W.Extent, Stage.Threads);
+    if (Groups.X > GRHIMaxDispatchThreadGroupsPerDimension.X || Groups.Y > GRHIMaxDispatchThreadGroupsPerDimension.Y ||
+        Groups.Z > GRHIMaxDispatchThreadGroupsPerDimension.Z)
+    {
+        Error = TEXT("Group count exceeds the RHI limit: ") + Pass.Name.ToString();
+        return false;
+    }
+    return true;
+}
+
+bool ResolveAssetExtent(const FDreamCompiledGraph& Graph, const FAssetTextures& Assets, FWork& W, FString& Error)
+{
+    const auto& Pass = Graph.Plan.Passes[W.PassIndex];
+    if (Pass.Domain.Kind == EDreamDomainKind::Elements)
+    {
+        const FIntPoint Size = Assets.FindChecked(Pass.Domain.Source).Texture->GetDesc().Extent;
+        W.Extent = FIntVector(Size.X, Size.Y, 1);
+    }
+    else
+    {
+        FIntPoint Bounds = W.StaticRectBounds;
+        for (const auto& Port : Graph.Plan.FindKernel(Pass.Kernel)->Ports)
+        {
+            if (Port.Kind != EDreamResourceKind::Texture2D)
+                continue;
+            if (const FAssetTexture* Asset = Assets.Find(Pass.Bindings.FindChecked(Port.Name)))
+                Bounds = Bounds.ComponentMin(Asset->Texture->GetDesc().Extent);
+        }
+        if (!ClipWorkRect(W, W.RequestedRect, Bounds, Pass.Domain, Error))
+            return false;
+    }
+    return !HasWork(W) || ValidateDispatch(Graph, Pass, W, Error);
 }
 
 bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation& In, TArray<FWork>& Work, FString& Error)
@@ -540,8 +617,13 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
             }
             else if (DomainResource->Kind == EDreamResourceKind::Texture2D)
             {
-                const auto Size = SizeOf(*DomainResource, In);
-                W.Extent = FIntVector(Size.X, Size.Y, 1);
+                if (In.ExternalInputTextures.Contains(D.Source))
+                    W.bResolveAssetExtent = true;
+                else
+                {
+                    const auto Size = StaticTextureSize(*DomainResource, In);
+                    W.Extent = FIntVector(Size.X, Size.Y, 1);
+                }
             }
             else
                 W.Extent.X = DomainResource->Capacity;
@@ -593,37 +675,23 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
                 if (Port.Kind != EDreamResourceKind::Texture2D || Port.Access == EDreamPortAccess::Param)
                     continue;
                 const auto* R = Plan.FindResource(P.Bindings.FindChecked(Port.Name));
-                Bound = Bound.ComponentMin(SizeOf(*R, In));
+                if (In.ExternalInputTextures.Contains(R->Name))
+                    W.bResolveAssetExtent = true;
+                else
+                    Bound = Bound.ComponentMin(StaticTextureSize(*R, In));
             }
-            if (Bound.X <= 0 || Bound.Y <= 0 || int64(Bound.X) * Bound.Y > MAX_int32)
+            if (W.bResolveAssetExtent)
             {
-                Error = TEXT("Rect requires a finite backing grid. Bind a texture or set RectGridSizes for ") +
-                        D.Source.ToString();
-                return false;
+                W.RequestedRect = *Rect;
+                W.StaticRectBounds = Bound;
             }
-            W.RowPitch = Bound.X;
-            W.Origin.X = FMath::Clamp<int64>(int64(Rect->Min.X) - D.Expand, 0, Bound.X);
-            W.Origin.Y = FMath::Clamp<int64>(int64(Rect->Min.Y) - D.Expand, 0, Bound.Y);
-            W.Extent.X = FMath::Clamp<int64>(int64(Rect->Max.X) + D.Expand, 0, Bound.X) - W.Origin.X;
-            W.Extent.Y = FMath::Clamp<int64>(int64(Rect->Max.Y) + D.Expand, 0, Bound.Y) - W.Origin.Y;
+            else if (!ClipWorkRect(W, *Rect, Bound, D, Error))
+                return false;
         }
-        if (W.Extent.X <= 0 || W.Extent.Y <= 0 || W.Extent.Z <= 0)
+        if (!W.bResolveAssetExtent && !HasWork(W))
             continue;
-        const auto& Stage = Graph.Stages.FindChecked(StageKey(P.Kernel, !W.Counter.IsNone(), D.Kind));
-        const int64 Plane = int64(W.Extent.X) * W.Extent.Y;
-        if (Plane > MAX_int32 || Plane * W.Extent.Z > MAX_int32)
-        {
-            Error = TEXT("Work domain too large: ") + P.Name.ToString();
+        if (!W.bResolveAssetExtent && !ValidateDispatch(Graph, P, W, Error))
             return false;
-        }
-        W.Limit = int32(Plane * W.Extent.Z);
-        const FIntVector Groups = D.Kind == EDreamDomainKind::Groups ? W.Extent : FComputeShaderUtils::GetGroupCount(W.Extent, Stage.Threads);
-        if (Groups.X > GRHIMaxDispatchThreadGroupsPerDimension.X || Groups.Y > GRHIMaxDispatchThreadGroupsPerDimension.Y ||
-            Groups.Z > GRHIMaxDispatchThreadGroupsPerDimension.Z)
-        {
-            Error = TEXT("Group count exceeds the RHI limit: ") + P.Name.ToString();
-            return false;
-        }
         Work.Add(W);
     }
     return true;
@@ -892,7 +960,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
     struct FSubmission
     {
         TMap<FName, FTextureRenderTargetResource*> External;
-        TMap<FName, FTextureResource*> AssetTextures;
+        DreamGraph::FAssetTextures AssetTextures;
         TMap<FName, double> Scalars;
         TArray<FDreamPipelineUpload> Uploads;
         TArray<DreamGraph::FWork> Work;
@@ -933,7 +1001,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
             }
             External.Add(Pair.Key, T->GameThread_GetRenderTargetResource());
         }
-        TMap<FName, FTextureResource*> AssetTextures;
+        DreamGraph::FAssetTextures AssetTextures;
         if (!DreamGraph::CaptureAssetTextures(Plan, In.ExternalInputTextures, EDreamResourceKind::Texture2D, AssetTextures, Error) ||
             !DreamGraph::CaptureAssetTextures(Plan, In.ExternalVolumeTextures, EDreamResourceKind::Texture3D, AssetTextures, Error))
             return false;
@@ -1022,19 +1090,35 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
             const auto& Shader = Program->Stages.FindChecked(DreamGraph::StageKey(Pass.Kernel, !W.Counter.IsNone(), Pass.Domain.Kind));
             const bool ByGroup = Pass.Domain.Kind == EDreamDomainKind::Groups;
             const FIntVector Groups = ByGroup ? W.Extent : FComputeShaderUtils::GetGroupCount(W.Extent, Shader.Threads);
-            LastSubmitted.Add({Pass.Name, Pass.Trigger, W.Counter, W.Origin, W.Extent, Groups, ByGroup});
+            LastSubmitted.Add({Pass.Name, Pass.Trigger, W.Counter, W.Origin, W.Extent, Groups, ByGroup, W.bResolveAssetExtent});
         }
     }
     ENQUEUE_RENDER_COMMAND(DcsExecute)(
-        [P = Program, StateRef = State, Batch = MoveTemp(Batch)](FRHICommandListImmediate& Cmd)
+        [P = Program, StateRef = State, Batch = MoveTemp(Batch)](FRHICommandListImmediate& Cmd) mutable
         {
-            for (const FSubmission& Item : Batch)
-                for (const auto& Pair : Item.AssetTextures)
-                    if (!Pair.Value->TextureRHI.IsValid())
+            for (FSubmission& Item : Batch)
+            {
+                if (Item.AssetTextures.IsEmpty())
+                    continue;
+                for (auto& Pair : Item.AssetTextures)
+                {
+                    // Streaming can replace TextureRHI. Use this handle for both dispatch sizing and SRV creation.
+                    Pair.Value.Texture = Pair.Value.Resource->TextureRHI;
+                    if (!Pair.Value.Texture.IsValid())
                     {
                         UE_LOG(LogDreamPipelineGPU, Error, TEXT("External asset texture has no RHI resource: %s"), *Pair.Key.ToString());
                         return;
                     }
+                }
+                FString ExtentError;
+                for (auto& W : Item.Work)
+                    if (W.bResolveAssetExtent && !DreamGraph::ResolveAssetExtent(*P, Item.AssetTextures, W, ExtentError))
+                    {
+                        UE_LOG(LogDreamPipelineGPU, Error, TEXT("%s"), *ExtentError);
+                        return;
+                    }
+                Item.Work.RemoveAll([](const DreamGraph::FWork& W) { return !DreamGraph::HasWork(W); });
+            }
             FRDGBuilder Graph(Cmd);
             auto& Storage = *StateRef->Storage;
             for (auto It=Storage.Meshes.CreateIterator();It;++It)
@@ -1051,8 +1135,8 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                     if (DreamGraph::IsTexture(R.Kind))
                     {
                         FRDGTextureRef Texture;
-                        if (auto* const* Asset = Item.AssetTextures.Find(R.Name))
-                            Texture = RegisterExternalTexture(Graph, (*Asset)->TextureRHI, TEXT("Dcs.ExternalAssetTexture"));
+                        if (const DreamGraph::FAssetTexture* Asset = Item.AssetTextures.Find(R.Name))
+                            Texture = RegisterExternalTexture(Graph, Asset->Texture, TEXT("Dcs.ExternalAssetTexture"));
                         else if (auto* const* Supplied = External.Find(R.Name))
                         {
                             FTextureRHIRef Ref = (*Supplied)->GetRenderTargetTexture();
@@ -1160,6 +1244,12 @@ FString FDreamPipelineGPU::DumpLastSubmission() const
     FString Dump = TEXT("Last submitted work (logical extents, not GPU timings)\n");
     for (const FSubmittedPass& P : LastSubmitted)
     {
+        if (P.bResolveAssetExtent)
+        {
+            Dump += FString::Printf(TEXT("  %s/%s extent=asset SRV (resolved on render thread)\n"),
+                *P.Trigger.ToString(), *P.Pass.ToString());
+            continue;
+        }
         Dump += FString::Printf(TEXT("  %s/%s origin=(%d,%d,%d) extent=(%d,%d,%d) "), *P.Trigger.ToString(),
                                 *P.Pass.ToString(), P.Origin.X, P.Origin.Y, P.Origin.Z, P.Extent.X, P.Extent.Y, P.Extent.Z);
         Dump += P.Counter.IsNone() ? FString::Printf(TEXT("groups=(%d,%d,%d)\n"), P.Groups.X, P.Groups.Y, P.Groups.Z)
