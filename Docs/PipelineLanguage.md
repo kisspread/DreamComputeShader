@@ -45,6 +45,8 @@ pipeline Offset {
 | `temp Work : buffer<float4>(capacity=4096);` | 单次触发期间传递中间结果，读取前必须在该次执行中有可达的写入。 |
 | `state Height : texture2d<float>(size=(257,257));` | 有固定尺寸的二维数据纹理。 |
 | `state Surface : texture2d<float4>(size=external);` | 要求宿主绑定现有的可写纹理，实际尺寸来自绑定资源。 |
+| `input Weather : texture2d<float4>(size=external);` | 从宿主提供的 `UTexture2D` 或二维 Render Target 读取。 |
+| `input Density : texture3d<float4>(size=external);` | 从宿主提供的 `UVolumeTexture` 读取体素及当前可用的 mip。 |
 | `state Count : counter(of=Agents);` | 一个 GPU uint 元素计数，与具名 Buffer 的容量绑定。 |
 | `param StepHeight : float = 15;` | 实例可覆盖的标量，支持 float、int、uint。 |
 | `action FastBelt = held(LeftShift, Gamepad_RightShoulder);` | 将多个 UE 数字按键映射为同一个 uint 动作，供 tick 中的 HLSL 端口使用。 |
@@ -86,6 +88,14 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 - 每个合法逻辑线程可以使用 `Index`、`Cell`、`Id`、`ActiveCount`。正文模式由框架生成入口和边界检查，适合逐元素计算。`readwrite` 逐格独立更新需要保持同一 pass 中各次调用负责的写入地址唯一。邻域读与写可使用不同的输入和输出步骤。
 - 完整外部入口用 `source=file("Bounds.hlsl"); entry=ReduceBoundsCS;`。路径相对 .dcs 文件所在目录，依赖文件内容也参加程序哈希。外部入口使用它自己的 `[numthreads]`，可选的 `threads=(...)` 是对编译结果的断言。完整入口自行处理边界，尤其是含组内屏障的算法。
 - 源码错误保留导入文件信息；内嵌正文的源行号传递给后端，可将编译错误定位到 .dcs 行。
+
+### 外部纹理资产
+
+把 `input Density : texture3d<float4>(size=external);` 连接到 `read Volume : texture3d<float4>;`，并在 `BindSimulationResources` 中通过 `Invocation.ExternalVolumeTextures.Add(TEXT("Density"), VolumeTexture);` 提供已创建渲染资源的 `UVolumeTexture`。普通二维资产使用 `Invocation.ExternalInputTextures.Add(TEXT("Weather"), WeatherTexture);`。每次提交都要提供所声明的外部纹理，二维 Render Target 仍通过 `Invocation.ExternalTextures` 绑定。
+
+体纹理端口使用 HLSL 的 `Texture3D<T>`，可以 `Volume.Load(int4(x, y, z, mip))`，也可以 `Volume.SampleLevel(DcsLinearWrap, uvw, lod)`。`DcsLinearWrap` 在三轴循环寻址，并在线性插值体素和相邻 mip 后返回结果，二维纹理也可共用。内嵌正文可以直接使用它，完整外部入口需声明 `SamplerState DcsLinearWrap;` 及对应的 `Texture3D<T>` 端口。`Volume.GetDimensions(mip, width, height, depth, levels)` 返回绑定视图的实际尺寸和 mip 数。体积输入使用具名的其它派发资源、`fixed(x,y,z)` 或 `one` 确定工作范围。
+
+资产的 float 端口支持归一化与浮点纹理格式。整数端口使用对应的整数像素格式。采样遵循 UE 资产的 sRGB 设置和当前驻留的 mip，存储数值场时使用线性纹理资产。
 
 ## 事件、范围和状态
 

@@ -309,9 +309,10 @@ FString HashString(const FString &Text)
 
 const TCHAR *KindName(EDreamResourceKind K)
 {
-    return K == EDreamResourceKind::Buffer    ? TEXT("buffer")
-           : K == EDreamResourceKind::Counter ? TEXT("counter")
-                                              : TEXT("texture2d");
+    return K == EDreamResourceKind::Buffer      ? TEXT("buffer")
+           : K == EDreamResourceKind::Counter   ? TEXT("counter")
+           : K == EDreamResourceKind::Texture3D ? TEXT("texture3d")
+                                                : TEXT("texture2d");
 }
 const TCHAR *LifeName(EDreamResourceLife K)
 {
@@ -458,9 +459,11 @@ class FParser
             Kind = EDreamResourceKind::Buffer;
         else if (Accept(TEXT("texture2d")))
             Kind = EDreamResourceKind::Texture2D;
+        else if (Accept(TEXT("texture3d")))
+            Kind = EDreamResourceKind::Texture3D;
         else
         {
-            Fail(Token.Span, TEXT("Expected buffer<T>, texture2d<T>, or counter"));
+            Fail(Token.Span, TEXT("Expected buffer<T>, texture2d<T>, texture3d<T>, or counter"));
             return;
         }
         Expect(TEXT("<"));
@@ -482,6 +485,14 @@ class FParser
             Expect(TEXT("="));
             R.CounterFor = Name();
             R.Capacity = 1;
+        }
+        else if (R.Kind == EDreamResourceKind::Texture3D)
+        {
+            if (Life != EDreamResourceLife::Input)
+                Fail(S, TEXT("A texture3d resource must be a read-only input"));
+            Expect(TEXT("size"));
+            Expect(TEXT("="));
+            Expect(TEXT("external"));
         }
         else if (R.Kind == EDreamResourceKind::Texture2D)
         {
@@ -905,7 +916,8 @@ bool FParser::Validate()
             Fail(R.Span, TEXT("Unknown element type '") + R.ElementType + TEXT("'"));
             return false;
         }
-        if (R.Kind == EDreamResourceKind::Texture2D && R.ElementType != TEXT("float") && R.ElementType != TEXT("float2") &&
+        if ((R.Kind == EDreamResourceKind::Texture2D || R.Kind == EDreamResourceKind::Texture3D) &&
+            R.ElementType != TEXT("float") && R.ElementType != TEXT("float2") &&
             R.ElementType != TEXT("float4") && R.ElementType != TEXT("uint") && R.ElementType != TEXT("uint2") &&
             R.ElementType != TEXT("uint4") && R.ElementType != TEXT("int"))
         {
@@ -947,6 +959,16 @@ bool FParser::Validate()
                 Port.ElementType != TEXT("int"))
             {
                 Fail(Port.Span, TEXT("Scalar kernel parameter must be float, uint or int"));
+                return false;
+            }
+            if (Port.Kind == EDreamResourceKind::Texture3D && Port.Access != EDreamPortAccess::Read)
+            {
+                Fail(Port.Span, TEXT("A texture3d port must be read-only"));
+                return false;
+            }
+            if (Port.Kind == EDreamResourceKind::Texture3D && Port.Name == TEXT("DcsActiveCounter"))
+            {
+                Fail(Port.Span, TEXT("DcsActiveCounter is reserved for indirect dispatch"));
                 return false;
             }
             if (!K.bExternal &&
@@ -1023,10 +1045,19 @@ bool FParser::Validate()
             if (Port.Access != EDreamPortAccess::Write)
                 Reads.Add(R->Name);
         }
-        if (P.Domain.Kind == EDreamDomainKind::Elements && !Plan.FindResource(P.Domain.Source))
+        if (P.Domain.Kind == EDreamDomainKind::Elements)
         {
-            Fail(P.Span, TEXT("Unknown elements() resource '") + P.Domain.Source.ToString() + TEXT("'"));
-            return false;
+            const auto *Source = Plan.FindResource(P.Domain.Source);
+            if (!Source)
+            {
+                Fail(P.Span, TEXT("Unknown elements() resource '") + P.Domain.Source.ToString() + TEXT("'"));
+                return false;
+            }
+            if (Source->Kind == EDreamResourceKind::Texture3D)
+            {
+                Fail(P.Span, TEXT("Use fixed(x,y,z) or a different resource to dispatch a texture3d reader"));
+                return false;
+            }
         }
         if (P.Domain.Kind == EDreamDomainKind::Groups)
         {

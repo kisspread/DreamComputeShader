@@ -1,11 +1,14 @@
 #include "DreamPipelineGPU.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/Texture2D.h"
+#include "Engine/VolumeTexture.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
+#include "TextureResource.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamProgramInstances,"DreamComputeShader.DCS.GPU.ProgramInstances",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
@@ -85,6 +88,104 @@ bool FDreamBufferDimensions::RunTest(const FString&)
     TestEqual(TEXT("Persistent structured UAV capacity"),Sizes[1],10000u);
     TestEqual(TEXT("Transient SRV capacity"),Sizes[2],17u);
     TestEqual(TEXT("A counter has one addressable element"),Sizes[3],1u);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamExternalAssetTextures, "DreamComputeShader.DCS.GPU.ExternalAssetTextures",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamExternalAssetTextures::RunTest(const FString&)
+{
+    const FString Source = TEXT(R"DCS(pipeline Assets {
+        input Density : texture3d<float4>(size=external);
+        input Weather : texture2d<float4>(size=external);
+        state Result : buffer<float4>(capacity=4);
+        hlslfun ReadAssets {
+            threads=(1,1,1);
+            read Volume : texture3d<float4>;
+            read Map : texture2d<float4>;
+            write Out : buffer<float4>;
+            hlsl="""
+                Out[0] = Volume.Load(int4(0,0,0,1));
+                Out[1] = Volume.SampleLevel(DcsLinearWrap, float3(0.25,0.25,0.25), 0.5);
+                Out[2] = Map.SampleLevel(DcsLinearWrap, float2(1.25,0.5), 0);
+                uint Width, Height, Depth, Mips;
+                Volume.GetDimensions(0, Width, Height, Depth, Mips);
+                Out[3] = float4(Width, Height, Depth, Mips);
+            """;
+        }
+        on tick { pass Observe { run=ReadAssets; over=one; Volume=Density; Map=Weather; Out=Result; } }
+    })DCS");
+
+    UVolumeTexture* Volume = UVolumeTexture::CreateTransient(4, 4, 4, PF_R8G8B8A8);
+    UTexture2D* Weather = UTexture2D::CreateTransient(2, 1, PF_R8G8B8A8);
+    if (!TestNotNull(TEXT("Transient volume texture"), Volume) || !TestNotNull(TEXT("Transient 2D texture"), Weather))
+        return false;
+    Volume->NeverStream = Weather->NeverStream = true;
+    Volume->SRGB = Weather->SRGB = false;
+    auto& Mips = Volume->GetPlatformData()->Mips;
+    Mips.Add(new FTexture2DMipMap(2, 2, 2));
+    const uint8 Colors[2][4] = {{0, 0, 0, 255}, {255, 128, 64, 255}};
+    for (int32 MipIndex = 0; MipIndex < Mips.Num(); ++MipIndex)
+    {
+        auto& Mip = Mips[MipIndex];
+        const int32 VoxelCount = Mip.SizeX * Mip.SizeY * Mip.SizeZ;
+        Mip.BulkData.Lock(LOCK_READ_WRITE);
+        uint8* Data = static_cast<uint8*>(Mip.BulkData.Realloc(VoxelCount * sizeof(Colors[0])));
+        for (int32 Voxel = 0; Voxel < VoxelCount; ++Voxel)
+            FMemory::Memcpy(Data + Voxel * sizeof(Colors[0]), Colors[MipIndex], sizeof(Colors[0]));
+        Mip.BulkData.Unlock();
+    }
+    {
+        const uint8 Texels[] = {51, 102, 153, 255, 255, 0, 0, 255};
+        auto& BulkData = Weather->GetPlatformData()->Mips[0].BulkData;
+        void* Data = BulkData.Lock(LOCK_READ_WRITE);
+        FMemory::Memcpy(Data, Texels, sizeof(Texels));
+        BulkData.Unlock();
+    }
+    Volume->UpdateResource();
+    Weather->UpdateResource();
+
+    FString Error;
+    FDreamPipelinePlan Plan;
+    FDreamPipelineGPU GPU;
+    if (!DreamPipelineLanguage::CompileText(TEXT("Assets.dcs"), Source, Plan, Error) || !GPU.LoadPlan(Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    FDreamPipelineInvocation Invocation;
+    Invocation.Trigger = TEXT("tick");
+    Invocation.ExternalInputTextures.Add(TEXT("Weather"), Weather);
+    TestFalse(TEXT("Volume input must be bound"), GPU.Execute(Invocation, Error));
+    TestTrue(TEXT("Missing binding names the volume"), Error.Contains(TEXT("Density")));
+    Invocation.ExternalVolumeTextures.Add(TEXT("Density"), Volume);
+    TArray<uint8> Bytes;
+    if (!GPU.Execute(Invocation, Error) || !GPU.SnapshotSync(TEXT("Result"), Bytes, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    FVector4f Rows[4];
+    if (!TestEqual(TEXT("All sampled values are available"), Bytes.Num(), int32(sizeof(Rows))))
+        return false;
+    FMemory::Memcpy(Rows, Bytes.GetData(), sizeof(Rows));
+    TestTrue(TEXT("Volume SRV exposes mip one"), Rows[0].Equals(FVector4f(1, 128.0f / 255, 64.0f / 255, 1), 0.001f));
+    TestTrue(TEXT("Trilinear sampler blends adjacent volume mips"), Rows[1].Equals(FVector4f(0.5f, 64.0f / 255, 32.0f / 255, 1), 0.001f));
+    TestTrue(TEXT("2D asset SRV uses linear data and wraps"), Rows[2].Equals(FVector4f(0.2f, 0.4f, 0.6f, 1), 0.001f));
+    TestTrue(TEXT("Volume dimensions and mip count come from its SRV"), Rows[3] == FVector4f(4, 4, 4, 2));
+
+    Plan.ProgramHash += TEXT("/mismatch");
+    auto& Kernel = Plan.Kernels[0];
+    Kernel.bExternal = true;
+    Kernel.Entry = TEXT("Main");
+    Kernel.SourceFile = TEXT("Assets.hlsl");
+    Kernel.Source = TEXT(R"HLSL(
+        Texture2D<float4> Volume;
+        RWStructuredBuffer<float4> Out;
+        [numthreads(1,1,1)] void Main() { Out[0] = Volume.Load(int3(0,0,0)); }
+    )HLSL");
+    TestFalse(TEXT("An external shader must use the declared volume dimension"), GPU.LoadPlan(Plan, Error));
+    TestTrue(TEXT("The diagnostic names the expected 3D type"), Error.Contains(TEXT("Texture3D<float4>")));
     return true;
 }
 

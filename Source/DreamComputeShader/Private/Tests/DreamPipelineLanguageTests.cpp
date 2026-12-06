@@ -106,6 +106,43 @@ bool FDreamPipelineFrontEndTest::RunTest(const FString &)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamPipelineVolumeInputTest, "DreamComputeShader.Language.VolumeInput",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamPipelineVolumeInputTest::RunTest(const FString &)
+{
+    const FString Source = TEXT(R"DCS(pipeline Density {
+        input Volume : texture3d<float4>(size=external);
+        state Result : buffer<float4>(capacity=1);
+        hlslfun ReadVolume {
+            threads=(1,1,1);
+            read Noise : texture3d<float4>;
+            write Out : buffer<float4>;
+            hlsl=""" Out[0] = Noise.Load(int4(0,0,0,1)); """;
+        }
+        on tick { pass Sample { run=ReadVolume; over=one; Noise=Volume; Out=Result; } }
+    })DCS");
+    FDreamPipelinePlan Plan;
+    FString Error;
+    if (!DreamDCSTests::Compile(Source, Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestTrue(TEXT("Plan reports the imported volume"), Plan.Dump().Contains(TEXT("input Volume texture3d<float4>")));
+    TestFalse(TEXT("Volume state is rejected"), DreamDCSTests::Compile(
+        Source.Replace(TEXT("input Volume"), TEXT("state Volume")), Plan, Error));
+    TestFalse(TEXT("Volume inputs require an external size"), DreamDCSTests::Compile(
+        Source.Replace(TEXT("size=external"), TEXT("size=(4,4)")), Plan, Error));
+    TestFalse(TEXT("Volume writes are rejected"), DreamDCSTests::Compile(
+        Source.Replace(TEXT("read Noise"), TEXT("write Noise")), Plan, Error));
+    TestFalse(TEXT("Volume ports require a 3D binding"), DreamDCSTests::Compile(
+        Source.Replace(TEXT("Volume : texture3d"), TEXT("Volume : texture2d")), Plan, Error));
+    TestFalse(TEXT("A volume input cannot define the dispatch extent"), DreamDCSTests::Compile(
+        Source.Replace(TEXT("over=one"), TEXT("over=elements(Volume)")), Plan, Error));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamPipelineBadProgramTest, "DreamComputeShader.Language.Diagnostics",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

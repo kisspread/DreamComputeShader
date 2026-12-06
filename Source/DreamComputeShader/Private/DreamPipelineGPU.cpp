@@ -3,18 +3,24 @@
 
 #include "CompushadyTypes.h"
 #include "Containers/Ticker.h"
+#include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Engine/VolumeTexture.h"
 #include "Misc/Paths.h"
 #include "PipelineStateCache.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "RHIGPUReadback.h"
+#include "RHIStaticStates.h"
 #include "RHIUniformBufferLayoutInitializer.h"
 #include "TextureResource.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogDreamPipelineGPU, Log, All);
 
 namespace DreamGraph
 {
 constexpr int MaxBindings = 32;
+constexpr int MaxSamplers = 16;
 struct FStage
 {
     FComputeShaderRHIRef Shader;
@@ -82,6 +88,54 @@ EPixelFormat TextureFormat(const FString& Type)
     return PF_Unknown;
 }
 
+bool IsTexture(EDreamResourceKind Kind)
+{
+    return Kind == EDreamResourceKind::Texture2D || Kind == EDreamResourceKind::Texture3D;
+}
+
+bool AssetTextureFormatMatches(EPixelFormat Format, const FString& ElementType)
+{
+    if (Format == PF_Unknown || Format >= PF_MAX || !GPixelFormats[Format].Supported ||
+        !EnumHasAnyFlags(GPixelFormats[Format].Capabilities, EPixelFormatCapabilities::TextureLoad | EPixelFormatCapabilities::TextureSample))
+        return false;
+    if (ElementType.StartsWith(TEXT("float")))
+        return !IsInteger(Format);
+    return Format == TextureFormat(ElementType);
+}
+
+template <typename TTexture>
+bool CaptureAssetTextures(const FDreamPipelinePlan& Plan, const TMap<FName, TTexture*>& Textures,
+                          EDreamResourceKind Kind, TMap<FName, FTextureResource*>& Out, FString& Error)
+{
+    for (const auto& Pair : Textures)
+    {
+        const auto* R = Plan.FindResource(Pair.Key);
+        auto* T = Pair.Value;
+        if (!R || R->Kind != Kind || R->Life != EDreamResourceLife::Input || R->Size != FIntPoint::ZeroValue || !IsValid(T))
+        {
+            Error = TEXT("External asset texture requires a matching read-only input with size=external: ") + Pair.Key.ToString();
+            return false;
+        }
+#if WITH_EDITOR
+        if (T->IsCompiling())
+        {
+            Error = TEXT("External asset texture is still compiling: ") + Pair.Key.ToString();
+            return false;
+        }
+#endif
+        FTextureResource* Resource = T->GetResource();
+        if (!Resource || T->IsCurrentlyVirtualTextured() || T->GetSizeX() <= 0 || T->GetSizeY() <= 0 ||
+            !AssetTextureFormatMatches(T->GetPixelFormat(), R->ElementType))
+        {
+            Error = TEXT("External asset texture is missing a compatible shader resource: ") + Pair.Key.ToString();
+            return false;
+        }
+        // Texture resource init/release commands are ordered with this submission on the render thread.
+        Out.Add(Pair.Key, Resource);
+    }
+    return true;
+}
+
 FString EscapedFilename(FString Path)
 {
     Path.ReplaceInline(TEXT("\\"), TEXT("/"));
@@ -105,12 +159,15 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
         if (Port.Access == EDreamPortAccess::Param)
             Text += FString::Printf(TEXT("%s %s : packoffset(c%d.x);\n"), *Port.ElementType, *Port.Name.ToString(), Param++);
     Text += TEXT("};\n");
+    Text += TEXT("SamplerState DcsLinearWrap;\n");
     for (const FDreamKernelPort& Port : Kernel.Ports)
     {
         if (Port.Access == EDreamPortAccess::Param)
             continue;
         const FString Prefix = Port.Access == EDreamPortAccess::Read ? TEXT("") : TEXT("RW");
-        const TCHAR* Type = Port.Kind == EDreamResourceKind::Texture2D ? TEXT("Texture2D") : TEXT("StructuredBuffer");
+        const TCHAR* Type = Port.Kind == EDreamResourceKind::Texture3D ? TEXT("Texture3D")
+                          : Port.Kind == EDreamResourceKind::Texture2D ? TEXT("Texture2D")
+                                                                     : TEXT("StructuredBuffer");
         Text += FString::Printf(TEXT("%s%s<%s> %s;\n"), *Prefix, Type, *HlslType(Port.ElementType), *Port.Name.ToString());
     }
     if (bIndirect)
@@ -138,7 +195,20 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
 {
     FString Text = K.bExternal ? K.Source : InlineSource(Plan, K, bIndirect, bGroupCount);
     if (K.bExternal)
+    {
         Text = FString::Printf(TEXT("#line 1 \"%s\"\n"), *EscapedFilename(K.SourceFile)) + Text;
+        if (K.Ports.ContainsByPredicate([](const auto& Port) { return Port.Kind == EDreamResourceKind::Texture3D; }))
+        {
+            // Compushady exposes binding names and slots. Let HLSL check volume resource types as well.
+            Text += TEXT("\nvoid DcsCheckVolumePortTypes()\n{\n");
+            for (const auto& Port : K.Ports)
+                if (Port.Kind == EDreamResourceKind::Texture3D)
+                    Text += FString::Printf(TEXT("#line %d \"%s\"\n{ Texture3D<%s> DcsExpectedVolume = %s; }\n"),
+                                            Port.Span.Line, *EscapedFilename(Port.Span.File), *Port.ElementType,
+                                            *Port.Name.ToString());
+            Text += TEXT("}\n");
+        }
+    }
     // Graph edits that only reconnect resources / change domains do not recompile DXIL.
     FString Signature = Text + TEXT("\n") + K.Entry + K.Threads.ToString() + LexToString(K.bThreadsSpecified);
     for (const auto& Port : K.Ports)
@@ -175,9 +245,13 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
             Error = TEXT("Unknown constant buffer: ") + CB.Name;
             return false;
         }
-    if (Out.Reflection.Samplers.Num())
+    if (Out.Reflection.Samplers.Num() > 1 || Out.Reflection.Samplers.ContainsByPredicate([](const auto& Binding)
+        {
+            return !Binding.Name.Equals(TEXT("DcsLinearWrap"), ESearchCase::CaseSensitive) ||
+                Binding.SlotIndex < 0 || Binding.SlotIndex >= MaxSamplers;
+        }))
     {
-        Error = TEXT("Sampler binding is not part of this pipeline contract");
+        Error = TEXT("The only pipeline sampler is DcsLinearWrap, in a slot from 0 through 15");
         return false;
     }
     int32 Params = 0;
@@ -379,7 +453,7 @@ bool FDreamPipelineGPU::LoadPlan(const FDreamPipelinePlan& Plan, FString& Error,
     auto New = MakeShared<FDreamCompiledGraph, ESPMode::ThreadSafe>();
     New->Plan = Plan;
     for (const auto& R : Plan.Resources)
-        if (R.Kind == EDreamResourceKind::Texture2D && DreamGraph::TextureFormat(R.ElementType) == PF_Unknown)
+        if (DreamGraph::IsTexture(R.Kind) && DreamGraph::TextureFormat(R.ElementType) == PF_Unknown)
         {
             Error = TEXT("Unsupported storage texture element type: ") + R.ElementType;
             return false;
@@ -419,6 +493,13 @@ FIntPoint SizeOf(const FDreamResourceDecl& R, const FDreamPipelineInvocation& In
 {
     if (auto* const* RT = In.ExternalTextures.Find(R.Name); RT && *RT)
         return FIntPoint((*RT)->SizeX, (*RT)->SizeY);
+    if (auto* const* Asset = In.ExternalInputTextures.Find(R.Name); Asset && *Asset)
+    {
+        const UTexture2D* Texture = *Asset;
+        const int32 ResidentMips = Texture->GetNumResidentMips();
+        const int32 FirstMip = ResidentMips > 0 ? FMath::Clamp(Texture->GetNumMips() - ResidentMips, 0, 30) : 0;
+        return FIntPoint(FMath::Max(1, Texture->GetSizeX() >> FirstMip), FMath::Max(1, Texture->GetSizeY() >> FirstMip));
+    }
     return R.Size;
 }
 
@@ -648,12 +729,15 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
     Graph.AddPass(
         RDG_EVENT_NAME("Dcs.%s", *Pass.Name.ToString()), Params, ERDGPassFlags::Compute,
         [Params, CB, Shader = Stage.Shader, Groups, Args,
-         CBSlot = Stage.Reflection.CBVs.Num() ? Stage.Reflection.CBVs[0].SlotIndex : INDEX_NONE](FRHIComputeCommandList& Cmd)
+         CBSlot = Stage.Reflection.CBVs.Num() ? Stage.Reflection.CBVs[0].SlotIndex : INDEX_NONE,
+         SamplerSlot = Stage.Reflection.Samplers.Num() ? Stage.Reflection.Samplers[0].SlotIndex : INDEX_NONE](FRHIComputeCommandList& Cmd)
         {
             SetComputePipelineState(Cmd, Shader);
             auto& B = Cmd.GetScratchShaderParameters();
             if (CBSlot != INDEX_NONE)
                 B.SetShaderUniformBuffer(CBSlot, CB);
+            if (SamplerSlot != INDEX_NONE)
+                B.SetShaderSampler(SamplerSlot, TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Wrap>::GetRHI());
             for (int32 S = 0; S < MaxBindings; ++S)
             {
                 if (auto* V = Params->BufIn[S])
@@ -808,6 +892,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
     struct FSubmission
     {
         TMap<FName, FTextureRenderTargetResource*> External;
+        TMap<FName, FTextureResource*> AssetTextures;
         TMap<FName, double> Scalars;
         TArray<FDreamPipelineUpload> Uploads;
         TArray<DreamGraph::FWork> Work;
@@ -848,8 +933,18 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
             }
             External.Add(Pair.Key, T->GameThread_GetRenderTargetResource());
         }
+        TMap<FName, FTextureResource*> AssetTextures;
+        if (!DreamGraph::CaptureAssetTextures(Plan, In.ExternalInputTextures, EDreamResourceKind::Texture2D, AssetTextures, Error) ||
+            !DreamGraph::CaptureAssetTextures(Plan, In.ExternalVolumeTextures, EDreamResourceKind::Texture3D, AssetTextures, Error))
+            return false;
+        for (const auto& Pair : AssetTextures)
+            if (External.Contains(Pair.Key))
+            {
+                Error = TEXT("External texture has both asset and render target bindings: ") + Pair.Key.ToString();
+                return false;
+            }
         for (const auto& R : Plan.Resources)
-            if (R.Kind == EDreamResourceKind::Texture2D && R.Size.X == 0 && !External.Contains(R.Name))
+            if (DreamGraph::IsTexture(R.Kind) && R.Size.X == 0 && !External.Contains(R.Name) && !AssetTextures.Contains(R.Name))
             {
                 Error = TEXT("Missing external texture: ") + R.Name.ToString();
                 return false;
@@ -857,7 +952,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
         for (auto& U : In.Uploads)
         {
             const auto* R = Plan.FindResource(U.Name);
-            if (!R || R->Kind == EDreamResourceKind::Texture2D || U.FirstElement < 0 || R->Stride <= 0 ||
+            if (!R || DreamGraph::IsTexture(R->Kind) || U.FirstElement < 0 || R->Stride <= 0 ||
                 U.Bytes.Num() % R->Stride != 0 || int64(U.FirstElement) + U.Bytes.Num() / R->Stride > R->Capacity)
             {
                 Error = TEXT("Invalid buffer upload: ") + U.Name.ToString();
@@ -914,7 +1009,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                 return false;
             }
         }
-        Batch.Add({MoveTemp(External), MoveTemp(In.Scalars), MoveTemp(In.Uploads), MoveTemp(Work), MoveTemp(Events)});
+        Batch.Add({MoveTemp(External), MoveTemp(AssetTextures), MoveTemp(In.Scalars), MoveTemp(In.Uploads), MoveTemp(Work), MoveTemp(Events)});
     }
     if (Batch.IsEmpty())
         return true;
@@ -933,6 +1028,13 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
     ENQUEUE_RENDER_COMMAND(DcsExecute)(
         [P = Program, StateRef = State, Batch = MoveTemp(Batch)](FRHICommandListImmediate& Cmd)
         {
+            for (const FSubmission& Item : Batch)
+                for (const auto& Pair : Item.AssetTextures)
+                    if (!Pair.Value->TextureRHI.IsValid())
+                    {
+                        UE_LOG(LogDreamPipelineGPU, Error, TEXT("External asset texture has no RHI resource: %s"), *Pair.Key.ToString());
+                        return;
+                    }
             FRDGBuilder Graph(Cmd);
             auto& Storage = *StateRef->Storage;
             for (auto It=Storage.Meshes.CreateIterator();It;++It)
@@ -946,11 +1048,12 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                 for (const auto& R : P->Plan.Resources)
                 {
                     const bool Persist = R.Life != EDreamResourceLife::Temp;
-                    if (R.Kind == EDreamResourceKind::Texture2D)
+                    if (DreamGraph::IsTexture(R.Kind))
                     {
                         FRDGTextureRef Texture;
-                        auto* const* Supplied = External.Find(R.Name);
-                        if (Supplied)
+                        if (auto* const* Asset = Item.AssetTextures.Find(R.Name))
+                            Texture = RegisterExternalTexture(Graph, (*Asset)->TextureRHI, TEXT("Dcs.ExternalAssetTexture"));
+                        else if (auto* const* Supplied = External.Find(R.Name))
                         {
                             FTextureRHIRef Ref = (*Supplied)->GetRenderTargetTexture();
                             if (!Ref)
@@ -1072,7 +1175,7 @@ bool FDreamPipelineGPU::SnapshotSync(FName Name, TArray<uint8>& OutBytes, FStrin
     OutBytes.Reset();
     Error.Reset();
     const auto* R = Program ? Program->Plan.FindResource(Name) : nullptr;
-    if (!R || R->Kind == EDreamResourceKind::Texture2D || R->Life == EDreamResourceLife::Temp)
+    if (!R || DreamGraph::IsTexture(R->Kind) || R->Life == EDreamResourceLife::Temp)
     {
         Error = TEXT("Inspection requires a persistent buffer: ") + Name.ToString();
         return false;

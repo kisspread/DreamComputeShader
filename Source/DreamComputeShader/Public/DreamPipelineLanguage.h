@@ -8,7 +8,8 @@ enum class EDreamResourceKind : uint8
 {
     Buffer,
     Texture2D,
-    Counter
+    Counter,
+    Texture3D
 };
 enum class EDreamResourceLife : uint8
 {
