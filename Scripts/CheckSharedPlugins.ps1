@@ -10,12 +10,13 @@ param(
     ),
     [string]$EngineRoot = 'X:\UnrealEngine',
     [switch]$CheckBuild,
-    [string[]]$EditorLog
+    [string[]]$EditorLog,
+    [ValidatePattern('^[A-Za-z0-9_]+$')] [string[]]$AdditionalPlugins=@()
 )
 $ErrorActionPreference='Stop'
 $engine=Join-Path $EngineRoot 'Engine'
 $market=Join-Path $engine 'Plugins\Marketplace'
-$names=@('DreamComputeShader','Compushady')
+$names=@('DreamComputeShader','Compushady') + $AdditionalPlugins
 $problems=[Collections.Generic.List[string]]::new()
 function Test-PluginTree([string]$Base,[bool]$AtEngine) {
     if(!(Test-Path -LiteralPath $Base -PathType Container)){return}
