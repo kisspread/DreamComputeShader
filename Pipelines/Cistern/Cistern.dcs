@@ -1,0 +1,46 @@
+// A tray shares one visual layer regardless of the number of open valves.
+// CPU Cells owns water depth. Trace owns only optical, short-lived detail.
+pipeline Cistern {
+    input Cells:buffer<float4>(capacity=10240);
+    input Hulls:buffer<float4>(capacity=4);
+    param Dt:float=0.016666667;
+    param Clock:float=0;
+
+    state Trace:texture2d<half4>(size=(256,160));
+    state HeightMap:texture2d<half4>(size=(256,160));
+    state NormalMap:texture2d<half4>(size=(256,160));
+    temp Sheet:texture2d<half4>(size=(256,160));
+    temp Moved:texture2d<half4>(size=(256,160));
+
+    hlslfun Clear {
+        threads=(8,8,1);
+        write Next:texture2d<half4>; write HeightOut:texture2d<half4>; write NormalOut:texture2d<half4>;
+        hlsl=""" Next[Cell]=0; HeightOut[Cell]=0; NormalOut[Cell]=0; """;
+    }
+    hlslfun Advance {
+        param Delta:float; param Time:float;
+        read Coarse:buffer<float4>; read History:texture2d<half4>;
+        write Resolved:texture2d<half4>; write Transport:texture2d<half4>;
+        source=file("Cistern.hlsl"); entry=DriftCS;
+    }
+    hlslfun Shade {
+        param Delta:float; param Time:float;
+        read Pots:buffer<float4>; read Field:texture2d<half4>; read Advection:texture2d<half4>;
+        write Next:texture2d<half4>; write HeightOut:texture2d<half4>; write NormalOut:texture2d<half4>;
+        source=file("Cistern.hlsl"); entry=FinishCS;
+    }
+
+    on reset {
+        pass ClearHistory { run=Clear; over=elements(Trace); Next=Trace; HeightOut=HeightMap; NormalOut=NormalMap; }
+    }
+    on tick {
+        pass CarryFoam {
+            run=Advance; over=elements(Trace); Delta=Dt; Time=Clock;
+            Coarse=Cells; History=Trace; Resolved=Sheet; Transport=Moved;
+        }
+        pass WaterSurface {
+            run=Shade; over=elements(Trace); Delta=Dt; Time=Clock;
+            Pots=Hulls; Field=Sheet; Advection=Moved; Next=Trace; HeightOut=HeightMap; NormalOut=NormalMap;
+        }
+    }
+}

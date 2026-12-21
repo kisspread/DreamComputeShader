@@ -5,12 +5,12 @@
 
 namespace
 {
-UTextureRenderTarget2D* MakeSurfaceTarget(UObject* Owner,FIntPoint Size,FLinearColor Clear)
+UTextureRenderTarget2D* MakeSurfaceTarget(UObject* Owner,FIntPoint Size,FLinearColor Clear,EPixelFormat Format)
 {
     auto* RT=NewObject<UTextureRenderTarget2D>(Owner,NAME_None,RF_Transient);
     RT->bCanCreateUAV=true; RT->bAutoGenerateMips=false; RT->ClearColor=Clear;
     RT->AddressX=TA_Clamp; RT->AddressY=TA_Clamp; RT->Filter=TF_Bilinear;
-    RT->InitCustomFormat(Size.X,Size.Y,PF_A32B32G32R32F,true);
+    RT->InitCustomFormat(Size.X,Size.Y,Format,true);
     RT->UpdateResourceImmediate(true);
     return RT;
 }
@@ -65,10 +65,11 @@ bool ADreamGridSurface::BindSimulationResources(const FDreamPipelinePlan& Plan,F
     const auto* Normal=Plan.FindResource(NormalName);
     auto SurfaceField=[](const FDreamResourceDecl* R)
     {
-        return R && R->Kind==EDreamResourceKind::Texture2D && R->Life==EDreamResourceLife::State && R->ElementType==TEXT("float4");
+        return R && R->Kind==EDreamResourceKind::Texture2D && R->Life==EDreamResourceLife::State &&
+            (R->ElementType==TEXT("float4") || R->ElementType==TEXT("half4"));
     };
     if (!SurfaceField(Offset) || !SurfaceField(Normal))
-    {Error=TEXT("A grid surface requires state SurfaceOffset and SurfaceNormal of type texture2d<float4>."); return false;}
+    {Error=TEXT("A grid surface requires state SurfaceOffset and SurfaceNormal of type texture2d<float4> or texture2d<half4>."); return false;}
     const FIntPoint Size=Offset->Size.X>0?Offset->Size:(Normal->Size.X>0?Normal->Size:GridSize);
     if ((Normal->Size.X>0 && Normal->Size!=Size) || Size.GetMin()<2 || int64(Size.X)*Size.Y>1024*1024 ||
         !FMath::IsFinite(CellSize) || CellSize<=0 || !FMath::IsFinite(DisplacementBounds) || DisplacementBounds<0)
@@ -77,11 +78,16 @@ bool ADreamGridSurface::BindSimulationResources(const FDreamPipelinePlan& Plan,F
     const bool Rebuild=BuiltSize!=Size || BuiltSpacing!=CellSize || BuiltBounds!=DisplacementBounds ||
         bBuiltVertical!=bVertical || !Grid->GetNumSections();
     if (Rebuild) BuildSheet(Size);
-    const bool TargetsChanged=!DisplacementMap || !NormalMap || DisplacementMap->SizeX!=Size.X || DisplacementMap->SizeY!=Size.Y;
+    const auto Format=[](const FDreamResourceDecl* R)
+    {
+        return R->ElementType==TEXT("half4") ? PF_FloatRGBA : PF_A32B32G32R32F;
+    };
+    const bool TargetsChanged=!DisplacementMap || !NormalMap || DisplacementMap->SizeX!=Size.X || DisplacementMap->SizeY!=Size.Y ||
+        DisplacementMap->GetFormat()!=Format(Offset) || NormalMap->GetFormat()!=Format(Normal);
     if (TargetsChanged)
     {
-        DisplacementMap=MakeSurfaceTarget(this,Size,FLinearColor::Transparent);
-        NormalMap=MakeSurfaceTarget(this,Size,bVertical?FLinearColor(0,-1,0,0):FLinearColor(0,0,1,0));
+        DisplacementMap=MakeSurfaceTarget(this,Size,FLinearColor::Transparent,Format(Offset));
+        NormalMap=MakeSurfaceTarget(this,Size,bVertical?FLinearColor(0,-1,0,0):FLinearColor(0,0,1,0),Format(Normal));
     }
     const bool MaterialChanged=AppliedMaterial.Get()!=SurfaceMaterial || (SurfaceMaterial && !SurfaceMID);
     if (MaterialChanged)

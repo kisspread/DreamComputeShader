@@ -6,6 +6,7 @@
 #include "RHIResources.h"
 
 class UTextureRenderTarget2D;
+class UTextureRenderTarget2DArray;
 class UTexture2D;
 class UVolumeTexture;
 struct FDreamTriangleMeshBuffers;
@@ -48,6 +49,8 @@ struct FDreamPipelineInvocation
     // Read-only asset SRVs for input textures declared with size=external.
     TMap<FName, UTexture2D*> ExternalInputTextures;
     TMap<FName, UVolumeTexture*> ExternalVolumeTextures;
+    // Optional fixed-size backing for texture2darray. Extent, slices and format must match the plan.
+    TMap<FName, UTextureRenderTarget2DArray*> ExternalTextureArrays;
 };
 
 struct FDreamGraphStorage;

@@ -1,0 +1,63 @@
+// Local massless FLIP spray. The CPU parcels own the actual litres.
+pipeline Impact {
+    input Inlets:buffer<float4>(capacity=9);
+    state Drops:buffer<float4>(capacity=8192);
+    state Speed:buffer<float4>(capacity=8192);
+    state Sprites:texture2d<half4>(size=(128,64));
+    temp Sums:buffer<uint4>(capacity=12288);
+    temp Grid:buffer<float4>(capacity=12288);
+    temp Rhs:buffer<float2>(capacity=12288);
+    temp P:buffer<float>(capacity=12288);
+    temp Aux:buffer<float>(capacity=12288);
+    temp Projected:buffer<float4>(capacity=12288);
+    hlslfun Reset {
+        threads=(128,1,1); write X:buffer<float4>; write U:buffer<float4>;
+        hlsl="""X[Index]=0; U[Index]=0;""";
+    }
+    hlslfun Erase {
+        threads=(128,1,1); write Total:buffer<uint4>; write Zero:buffer<float>;
+        hlsl="""Total[Index]=0; Zero[Index]=0;""";
+    }
+    hlslfun Scatter {
+        threads=(128,1,1); read X:buffer<float4>; read U:buffer<float4>; readwrite Acc:buffer<uint4>;
+        source=file("Impact.hlsl"); entry=Deposit;
+    }
+    hlslfun Average {
+        threads=(128,1,1); read Total:buffer<uint4>; write Field:buffer<float4>;
+        source=file("Impact.hlsl"); entry=AverageCS;
+    }
+    hlslfun Diverge {
+        threads=(128,1,1); read G:buffer<float4>; write Divergence:buffer<float2>;
+        source=file("Impact.hlsl"); entry=DivCS;
+    }
+    hlslfun Solve {
+        threads=(128,1,1); read D:buffer<float2>; read Last:buffer<float>; write Next:buffer<float>;
+        source=file("Impact.hlsl"); entry=PressureCS;
+    }
+    hlslfun Correct {
+        threads=(128,1,1); read G:buffer<float4>; read Last:buffer<float>; write DeltaV:buffer<float4>;
+        source=file("Impact.hlsl"); entry=GradientCS;
+    }
+    hlslfun Particle {
+        threads=(128,1,1); read Emit:buffer<float4>; read G:buffer<float4>; read Change:buffer<float4>;
+        readwrite Pos:buffer<float4>; readwrite Vel:buffer<float4>; write OutImage:texture2d<half4>;
+        source=file("Impact.hlsl"); entry=Update;
+    }
+    on clear {pass Wipe {run=Reset; over=elements(Drops); X=Drops; U=Speed;}}
+    on impact {
+        pass Start {run=Erase; over=elements(Sums); Total=Sums; Zero=P;}
+        pass P2G {run=Scatter; over=elements(Drops); X=Drops; U=Speed; Acc=Sums;}
+        pass Moments {run=Average; over=elements(Grid); Total=Sums; Field=Grid;}
+        pass DivergenceRHS {run=Diverge; over=elements(Grid); G=Grid; Divergence=Rhs;}
+        pass Jacobi0 {run=Solve; over=elements(Grid); D=Rhs; Last=P; Next=Aux;}
+        pass Jacobi1 {run=Solve; over=elements(Grid); D=Rhs; Last=Aux; Next=P;}
+        pass Jacobi2 {run=Solve; over=elements(Grid); D=Rhs; Last=P; Next=Aux;}
+        pass Jacobi3 {run=Solve; over=elements(Grid); D=Rhs; Last=Aux; Next=P;}
+        pass Jacobi4 {run=Solve; over=elements(Grid); D=Rhs; Last=P; Next=Aux;}
+        pass Jacobi5 {run=Solve; over=elements(Grid); D=Rhs; Last=Aux; Next=P;}
+        pass Jacobi6 {run=Solve; over=elements(Grid); D=Rhs; Last=P; Next=Aux;}
+        pass Jacobi7 {run=Solve; over=elements(Grid); D=Rhs; Last=Aux; Next=P;}
+        pass Project {run=Correct; over=elements(Grid); G=Grid; Last=P; DeltaV=Projected;}
+        pass G2P {run=Particle; over=elements(Drops); Emit=Inlets; G=Grid; Change=Projected; Pos=Drops; Vel=Speed; OutImage=Sprites;}
+    }
+}

@@ -1,0 +1,162 @@
+// Tank units are 10 cm. One solver step per 1/72 second, optics once per drawn frame.
+pipeline Tide {
+    input Pilot:buffer<float4>(capacity=3);
+    // The 80 x 40 x 40 address space splits into 10 x 10 x 20 bricks.
+    state Blocks:buffer<uint>(capacity=2000);
+    state UsedBlocks:counter(of=Blocks);
+    state Flakes:buffer<float4>(capacity=32768);
+    state Drift:buffer<float4>(capacity=32768);
+    state LifeStats:buffer<uint>(capacity=5);
+    state Report:buffer<uint4>(capacity=4);
+    state ReportSize:counter(of=Report);
+    temp Mist:buffer<uint>(capacity=1024000);
+    state Drops:buffer<float4>(capacity=204800);
+    state Speeds:buffer<float4>(capacity=204800);
+    state Vessel:buffer<float4>(capacity=2);
+    state Potential:buffer<float>(capacity=128000);
+    state LiquidAtlas:texture2d<half4>(size=(1600,640));
+    state FluxMap:texture2d<half4>(size=(480,240));
+    temp Sums:buffer<uint4>(capacity=128000);
+    state Grid:buffer<float4>(capacity=128000);
+    temp DeltaV:buffer<float4>(capacity=128000);
+    temp Rhs:buffer<float4>(capacity=128000);
+    temp Jac:buffer<float>(capacity=128000);
+    temp Counts:buffer<uint>(capacity=1024000);
+    temp Blur:buffer<float2>(capacity=1024000);
+    temp Density:buffer<float>(capacity=1024000);
+    temp Rays:buffer<uint>(capacity=115200);
+
+    hlslfun Seed {
+        threads=(128,1,1); read InputData:buffer<float4>; write P:buffer<float4>; write V:buffer<float4>;
+        write Helm:buffer<float4>; write NewPressure:buffer<float>;
+        write Q:buffer<float4>; write W:buffer<float4>; write Totals:buffer<uint>;
+        source=file("Tide.hlsl"); entry=Start;
+    }
+    hlslfun ZeroGrid {
+        threads=(128,1,1); write Bin:buffer<uint4>; write Cursor:counter;
+        hlsl="""Bin[Index]=0; if(Index==0) Cursor[0]=0;""";
+    }
+    hlslfun Deposit {
+        threads=(128,1,1); read X:buffer<float4>; read U:buffer<float4>; readwrite Acc:buffer<uint4>;
+        source=file("Tide.hlsl"); entry=P2G;
+    }
+    hlslfun Gather {
+        threads=(128,1,1); read Mass:buffer<uint4>; read InputData:buffer<float4>; write GridOut:buffer<float4>;
+        source=file("Tide.hlsl"); entry=GridCS;
+    }
+    hlslfun Diverge {
+        threads=(64,1,1); read CellsIn:buffer<float4>; read InputData:buffer<float4>; write Eq:buffer<float4>;
+        readwrite Cursor:counter; write Jobs:buffer<uint>; readwrite Initial:buffer<float>; write Change:buffer<float4>;
+        source=file("Tide.hlsl"); entry=Divergence;
+    }
+    hlslfun Relax {
+        threads=(64,1,1); read Tiles:buffer<uint>; read A:buffer<float4>; read Pressure:buffer<float>; write NewPressure:buffer<float>;
+        source=file("Tide.hlsl"); entry=RelaxCS;
+    }
+    hlslfun Apply {
+        threads=(64,1,1); read Tiles:buffer<uint>; read CellsIn:buffer<float4>; read Pressure:buffer<float>; read InputData:buffer<float4>; write Change:buffer<float4>;
+        source=file("Tide.hlsl"); entry=Project;
+    }
+    hlslfun Sail {
+        threads=(1,1,1); read CellsIn:buffer<float4>; read InputData:buffer<float4>; readwrite Helm:buffer<float4>;
+        source=file("Tide.hlsl"); entry=Drive;
+    }
+    hlslfun Move {
+        threads=(128,1,1); read CellsIn:buffer<float4>; read Force:buffer<float4>; read InputData:buffer<float4>;
+        read BoatPose:buffer<float4>; readwrite P:buffer<float4>; readwrite V:buffer<float4>;
+        source=file("Tide.hlsl"); entry=G2P;
+    }
+    hlslfun Whitewater {
+        threads=(128,1,1); read CellsIn:buffer<float4>; read Force:buffer<float4>; read InputData:buffer<float4>;
+        read X:buffer<float4>; read U:buffer<float4>; readwrite Q:buffer<float4>; readwrite W:buffer<float4>;
+        readwrite Totals:buffer<uint>;
+        source=file("Whitewater.hlsl"); entry=Evolve;
+    }
+    hlslfun DepositMist {
+        threads=(128,1,1); read Aerosol:buffer<float4>; read Motion:buffer<float4>;
+        readwrite Bins:buffer<uint>; source=file("Whitewater.hlsl"); entry=RenderMist;
+    }
+    hlslfun ZeroVoxels {
+        threads=(128,1,1); write Dest:buffer<uint>; write Bins:buffer<uint>; write Photons:buffer<uint>;
+        hlsl="""Dest[Index]=0; Bins[Index]=0; if(Index<115200) Photons[Index]=0;""";
+    }
+    hlslfun Raster {
+        threads=(128,1,1); read X:buffer<float4>; readwrite Vox:buffer<uint>;
+        source=file("Tide.hlsl"); entry=Splat;
+    }
+    hlslfun Smooth {
+        threads=(128,1,1); read Packed:buffer<uint>; write TempField:buffer<float2>;
+        source=file("Tide.hlsl"); entry=XY;
+    }
+    hlslfun VolumeCS {
+        threads=(128,1,1); read TempIn:buffer<float2>; read Packed:buffer<uint>; read SprayField:buffer<uint>; write FieldOut:buffer<float>; write Atlas:texture2d<half4>;
+        source=file("Tide.hlsl"); entry=ZBlur;
+    }
+    hlslfun Shine {
+        threads=(8,8,1); read FieldIn:buffer<float>; read InputData:buffer<float4>; readwrite Lens:buffer<uint>;
+        source=file("Tide.hlsl"); entry=PhotonsCS;
+    }
+    hlslfun Develop {
+        threads=(8,8,1); read Lights:buffer<uint>; read BoatPose:buffer<float4>; write Projector:texture2d<half4>;
+        source=file("Tide.hlsl"); entry=LightCS;
+    }
+    hlslfun ClearReport {
+        threads=(1,1,1); write Numbers:buffer<uint4>; write N:counter;
+        hlsl="""Numbers[0]=Numbers[1]=Numbers[2]=Numbers[3]=0; N[0]=4;""";
+    }
+    hlslfun Inspect {
+        threads=(128,1,1); read CountIn:counter; read CellsIn:buffer<float4>; read X:buffer<float4>; read U:buffer<float4>;
+        read Aerosol:buffer<float4>; read Motion:buffer<float4>; read Tallies:buffer<uint>;
+        readwrite Stats:buffer<uint4>; source=file("Whitewater.hlsl"); entry=Check;
+    }
+    on reset {
+        pass Fill {run=Seed; over=elements(Drops); InputData=Pilot; P=Drops; V=Speeds; Helm=Vessel; NewPressure=Potential; Q=Flakes; W=Drift; Totals=LifeStats;}
+    }
+    on solve {
+        pass Clear {run=ZeroGrid; over=elements(Sums); Bin=Sums; Cursor=UsedBlocks;}
+        pass Scatter {run=Deposit; over=elements(Drops); X=Drops; U=Speeds; Acc=Sums;}
+        pass Classify {run=Gather; over=elements(Grid); Mass=Sums; InputData=Pilot; GridOut=Grid;}
+        pass Divergence {run=Diverge; over=elements(Grid); CellsIn=Grid; InputData=Pilot; Eq=Rhs; Cursor=UsedBlocks; Jobs=Blocks; Initial=Potential; Change=DeltaV;}
+        pass Pressure0 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure1 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure2 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure3 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure4 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure5 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure6 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure7 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure8 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure9 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure10 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure11 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure12 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure13 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure14 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure15 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure16 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure17 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Pressure18 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Potential; NewPressure=Jac;}
+        pass Pressure19 {run=Relax; over=groups(UsedBlocks); Tiles=Blocks; A=Rhs; Pressure=Jac; NewPressure=Potential;}
+        pass Project {run=Apply; over=groups(UsedBlocks); Tiles=Blocks; CellsIn=Grid; Pressure=Potential; InputData=Pilot; Change=DeltaV;}
+        pass Launch {run=Sail; over=one; CellsIn=Grid; InputData=Pilot; Helm=Vessel;}
+        pass Advect {run=Move; over=elements(Drops); CellsIn=Grid; Force=DeltaV; InputData=Pilot; BoatPose=Vessel; P=Drops; V=Speeds;}
+        pass Secondary {run=Whitewater; over=elements(Flakes); CellsIn=Grid; Force=DeltaV; InputData=Pilot;
+            X=Drops; U=Speeds; Q=Flakes; W=Drift; Totals=LifeStats;}
+    }
+    on surface {
+        pass Erase {run=ZeroVoxels; over=elements(Counts); Dest=Counts; Bins=Mist; Photons=Rays;}
+        pass AirAndFoam {run=DepositMist; over=elements(Flakes); Aerosol=Flakes; Motion=Drift; Bins=Mist;}
+        pass ScatterDrops {run=Raster; over=elements(Drops); X=Drops; Vox=Counts;}
+        pass SmoothXY {run=Smooth; over=elements(Counts); Packed=Counts; TempField=Blur;}
+        pass SmoothZ {run=VolumeCS; over=elements(Counts); TempIn=Blur; Packed=Counts; SprayField=Mist; FieldOut=Density; Atlas=LiquidAtlas;}
+        pass Refract {run=Shine; over=elements(FluxMap); FieldIn=Density; InputData=Pilot; Lens=Rays;}
+        pass Resolve {run=Develop; over=elements(FluxMap); Lights=Rays; BoatPose=Vessel; Projector=FluxMap;}
+    }
+    // Asynchronous 64-byte diagnostics. Only requested in -TideAudit.
+    on audit {
+        pass Prepare {run=ClearReport; over=one; Numbers=Report; N=ReportSize;}
+        pass InspectFluid {run=Inspect; over=elements(Drops); CountIn=UsedBlocks; CellsIn=Grid; X=Drops; U=Speeds;
+            Aerosol=Flakes; Motion=Drift; Tallies=LifeStats; Stats=Report;}
+    }
+    output Telemetry=events(Report,ReportSize,limit=4);
+}

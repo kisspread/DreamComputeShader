@@ -5,6 +5,7 @@
 #include "Containers/Ticker.h"
 #include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Engine/TextureRenderTarget2DArray.h"
 #include "Engine/VolumeTexture.h"
 #include "Misc/Paths.h"
 #include "PipelineStateCache.h"
@@ -29,6 +30,8 @@ struct FStage
     FUniformBufferLayoutRHIRef Layout;
     uint32 ConstantBytes = 0;
     bool bUsesGPUCount = false;
+    int32 WrapSlot = INDEX_NONE;
+    int32 ClampSlot = INDEX_NONE;
 };
 
 BEGIN_SHADER_PARAMETER_STRUCT(FPassResources, )
@@ -78,8 +81,21 @@ FString HlslType(const FString& Type)
     return Type == TEXT("Instance") ? TEXT("DreamInstance") : Type;
 }
 
+// Half is a storage contract. DXIL sees float lanes and the typed view performs
+// conversion on load/store, independent of native 16-bit arithmetic support.
+FString TextureValueType(const FString& Type)
+{
+    if (Type == TEXT("half")) return TEXT("float");
+    if (Type == TEXT("half2")) return TEXT("float2");
+    if (Type == TEXT("half4")) return TEXT("float4");
+    return Type;
+}
+
 EPixelFormat TextureFormat(const FString& Type)
 {
+    if (Type == TEXT("half")) return PF_R16F;
+    if (Type == TEXT("half2")) return PF_G16R16F;
+    if (Type == TEXT("half4")) return PF_FloatRGBA;
     if (Type == TEXT("float"))
         return PF_R32_FLOAT;
     if (Type == TEXT("float2"))
@@ -99,7 +115,8 @@ EPixelFormat TextureFormat(const FString& Type)
 
 bool IsTexture(EDreamResourceKind Kind)
 {
-    return Kind == EDreamResourceKind::Texture2D || Kind == EDreamResourceKind::Texture3D;
+    return Kind == EDreamResourceKind::Texture2D || Kind == EDreamResourceKind::Texture3D ||
+           Kind == EDreamResourceKind::Texture2DArray;
 }
 
 bool AssetTextureFormatMatches(EPixelFormat Format, const FString& ElementType)
@@ -168,16 +185,18 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
         if (Port.Access == EDreamPortAccess::Param)
             Text += FString::Printf(TEXT("%s %s : packoffset(c%d.x);\n"), *Port.ElementType, *Port.Name.ToString(), Param++);
     Text += TEXT("};\n");
-    Text += TEXT("SamplerState DcsLinearWrap : register(s0);\n");
+    // DXC strips unused samplers and numbers the remaining declarations densely.
+    Text += TEXT("SamplerState DcsLinearWrap;\nSamplerState DcsLinearClamp;\n");
     for (const FDreamKernelPort& Port : Kernel.Ports)
     {
         if (Port.Access == EDreamPortAccess::Param)
             continue;
         const FString Prefix = Port.Access == EDreamPortAccess::Read ? TEXT("") : TEXT("RW");
         const TCHAR* Type = Port.Kind == EDreamResourceKind::Texture3D ? TEXT("Texture3D")
+                          : Port.Kind == EDreamResourceKind::Texture2DArray ? TEXT("Texture2DArray")
                           : Port.Kind == EDreamResourceKind::Texture2D ? TEXT("Texture2D")
                                                                      : TEXT("StructuredBuffer");
-        Text += FString::Printf(TEXT("%s%s<%s> %s;\n"), *Prefix, Type, *HlslType(Port.ElementType), *Port.Name.ToString());
+        Text += FString::Printf(TEXT("%s%s<%s> %s;\n"), *Prefix, Type, *(IsTexture(Port.Kind) ? TextureValueType(Port.ElementType) : HlslType(Port.ElementType)), *Port.Name.ToString());
     }
     if (bIndirect)
         Text += TEXT("StructuredBuffer<uint> DcsActiveCounter;\n");
@@ -216,6 +235,21 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
                                             Port.Span.Line, *EscapedFilename(Port.Span.File), *Port.ElementType,
                                             *Port.Name.ToString());
             Text += TEXT("}\n");
+        }
+    }
+    // Validate typed views in external kernels even when reflection only gives
+    // us the SRV/UAV name. In particular a 2D UAV cannot consume an array.
+    if (K.bExternal)
+    {
+        for (const auto& Port : K.Ports)
+        {
+            const bool bArray = Port.Kind == EDreamResourceKind::Texture2DArray;
+            if (!bArray && !(Port.Kind == EDreamResourceKind::Texture2D && Port.ElementType.StartsWith(TEXT("half"))))
+                continue;
+            Text += FString::Printf(TEXT("\n#line %d \"%s\"\nvoid DcsCheckView_%s() { %s%s<%s> Expected = %s; }\n"),
+                Port.Span.Line, *EscapedFilename(Port.Span.File), *Port.Name.ToString(),
+                Port.Access == EDreamPortAccess::Read ? TEXT("") : TEXT("RW"),
+                bArray ? TEXT("Texture2DArray") : TEXT("Texture2D"), *TextureValueType(Port.ElementType), *Port.Name.ToString());
         }
     }
     // Graph edits that only reconnect resources / change domains do not recompile DXIL.
@@ -259,18 +293,30 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
             Error = TEXT("Unknown constant buffer: ") + CB.Name;
             return false;
         }
-    if (Out.Reflection.Samplers.Num() > 1 || Out.Reflection.Samplers.ContainsByPredicate([](const auto& Binding)
+    // Compushady passes the number of active samplers to the RHI. A lone s1
+    // would leave a hole in that table, so clamp alone must use s0 as well.
+    const int32 NumSamplers = Out.Reflection.Samplers.Num();
+    for (const auto& Binding : Out.Reflection.Samplers)
+    {
+        if (Binding.Name.Equals(TEXT("DcsLinearWrap"), ESearchCase::CaseSensitive) && Binding.SlotIndex == 0 &&
+            Out.WrapSlot == INDEX_NONE)
+            Out.WrapSlot = Binding.SlotIndex;
+        else if (Binding.Name.Equals(TEXT("DcsLinearClamp"), ESearchCase::CaseSensitive) &&
+                 Binding.SlotIndex == NumSamplers - 1 && NumSamplers <= 2 && Out.ClampSlot == INDEX_NONE)
+            Out.ClampSlot = Binding.SlotIndex;
+        else
         {
-            return !Binding.Name.Equals(TEXT("DcsLinearWrap"), ESearchCase::CaseSensitive) || Binding.SlotIndex != 0;
-        }))
-    {
-        Error = K.Name.ToString() + TEXT(": the only pipeline sampler is DcsLinearWrap at register(s0)");
-        return false;
+            Error = K.Name.ToString() + TEXT(": use DcsLinearWrap or DcsLinearClamp at register(s0) alone, ")
+                TEXT("or DcsLinearWrap at register(s0) and DcsLinearClamp at register(s1) together");
+            return false;
+        }
     }
-    if (K.bExternal && !Out.Reflection.Samplers.IsEmpty())
+    if (K.bExternal && NumSamplers)
     {
-        // Reflection only gives the binding name and slot. Type-check the external declaration after finding it.
-        Text += TEXT("\n#undef DcsLinearWrap\nvoid DcsCheckSamplerType() { SamplerState DcsExpectedSampler = DcsLinearWrap; }\n");
+        // Reflection lacks the distinction between SamplerState and SamplerComparisonState.
+        for (const auto& Binding : Out.Reflection.Samplers)
+            Text += FString::Printf(TEXT("\n#undef %s\nvoid DcsCheck_%s() { SamplerState Expected = %s; }\n"),
+                *Binding.Name, *Binding.Name, *Binding.Name);
         if (!Compile())
             return false;
     }
@@ -473,11 +519,21 @@ bool FDreamPipelineGPU::LoadPlan(const FDreamPipelinePlan& Plan, FString& Error,
     auto New = MakeShared<FDreamCompiledGraph, ESPMode::ThreadSafe>();
     New->Plan = Plan;
     for (const auto& R : Plan.Resources)
-        if (DreamGraph::IsTexture(R.Kind) && DreamGraph::TextureFormat(R.ElementType) == PF_Unknown)
+    {
+        if (!DreamGraph::IsTexture(R.Kind)) continue;
+        if (R.Kind == EDreamResourceKind::Texture2DArray &&
+            (R.Layers < 1 || uint32(R.Layers) > GetMaxTextureArrayLayers() || R.Size.GetMin() < 1 ||
+             uint32(R.Size.GetMax()) > GetMax2DTextureDimension()))
+        {
+            Error = TEXT("Texture array dimensions exceed the RHI limits: ") + R.Name.ToString();
+            return false;
+        }
+        if (DreamGraph::TextureFormat(R.ElementType) == PF_Unknown)
         {
             Error = TEXT("Unsupported storage texture element type: ") + R.ElementType;
             return false;
         }
+    }
     for (const auto& P : Plan.Passes)
     {
         const auto* R = Plan.FindResource(P.Domain.Source);
@@ -615,6 +671,8 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
                 W.Counter = D.Source;
                 W.Extent.X = Target->Capacity;
             }
+            else if (DomainResource->Kind == EDreamResourceKind::Texture2DArray)
+                W.Extent = FIntVector(DomainResource->Size.X, DomainResource->Size.Y, DomainResource->Layers);
             else if (DomainResource->Kind == EDreamResourceKind::Texture2D)
             {
                 if (In.ExternalInputTextures.Contains(D.Source))
@@ -672,7 +730,8 @@ bool SelectWork(const FDreamCompiledGraph& Graph, const FDreamPipelineInvocation
             const auto* K = Plan.FindKernel(P.Kernel);
             for (const auto& Port : K->Ports)
             {
-                if (Port.Kind != EDreamResourceKind::Texture2D || Port.Access == EDreamPortAccess::Param)
+                if ((Port.Kind != EDreamResourceKind::Texture2D && Port.Kind != EDreamResourceKind::Texture2DArray) ||
+                    Port.Access == EDreamPortAccess::Param)
                     continue;
                 const auto* R = Plan.FindResource(P.Bindings.FindChecked(Port.Name));
                 if (In.ExternalInputTextures.Contains(R->Name))
@@ -798,14 +857,16 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
         RDG_EVENT_NAME("Dcs.%s", *Pass.Name.ToString()), Params, ERDGPassFlags::Compute,
         [Params, CB, Shader = Stage.Shader, Groups, Args,
          CBSlot = Stage.Reflection.CBVs.Num() ? Stage.Reflection.CBVs[0].SlotIndex : INDEX_NONE,
-         SamplerSlot = Stage.Reflection.Samplers.Num() ? Stage.Reflection.Samplers[0].SlotIndex : INDEX_NONE](FRHIComputeCommandList& Cmd)
+         WrapSlot = Stage.WrapSlot, ClampSlot = Stage.ClampSlot](FRHIComputeCommandList& Cmd)
         {
             SetComputePipelineState(Cmd, Shader);
             auto& B = Cmd.GetScratchShaderParameters();
             if (CBSlot != INDEX_NONE)
                 B.SetShaderUniformBuffer(CBSlot, CB);
-            if (SamplerSlot != INDEX_NONE)
-                B.SetShaderSampler(SamplerSlot, TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Wrap>::GetRHI());
+            if (WrapSlot != INDEX_NONE)
+                B.SetShaderSampler(WrapSlot, TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Wrap>::GetRHI());
+            if (ClampSlot != INDEX_NONE)
+                B.SetShaderSampler(ClampSlot, TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI());
             for (int32 S = 0; S < MaxBindings; ++S)
             {
                 if (auto* V = Params->BufIn[S])
@@ -1001,6 +1062,21 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
             }
             External.Add(Pair.Key, T->GameThread_GetRenderTargetResource());
         }
+        for (const auto& Pair : In.ExternalTextureArrays)
+        {
+            const auto* R = Plan.FindResource(Pair.Key);
+            auto* T = Pair.Value;
+            if (!R || R->Kind != EDreamResourceKind::Texture2DArray || !IsValid(T) ||
+                !T->GameThread_GetRenderTargetResource() ||
+                static_cast<UTextureRenderTarget*>(T)->GetFormat() != DreamGraph::TextureFormat(R->ElementType) ||
+                (!T->bCanCreateUAV && R->Life != EDreamResourceLife::Input) ||
+                R->Size != FIntPoint(T->SizeX, T->SizeY) || R->Layers != T->Slices)
+            {
+                Error = TEXT("External texture array format, size, slice count or access mismatch: ") + Pair.Key.ToString();
+                return false;
+            }
+            External.Add(Pair.Key, T->GameThread_GetRenderTargetResource());
+        }
         DreamGraph::FAssetTextures AssetTextures;
         if (!DreamGraph::CaptureAssetTextures(Plan, In.ExternalInputTextures, EDreamResourceKind::Texture2D, AssetTextures, Error) ||
             !DreamGraph::CaptureAssetTextures(Plan, In.ExternalVolumeTextures, EDreamResourceKind::Texture3D, AssetTextures, Error))
@@ -1127,6 +1203,8 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
             TSet<FName> MeshWrites;
             for (const FSubmission& Item : Batch)
             {
+                RDG_EVENT_SCOPE(Graph, "Dcs.Pipeline.%s.%s", *P->Plan.Name.ToString(),
+                    Item.Work.IsEmpty() ? TEXT("Upload") : *P->Plan.Passes[Item.Work[0].PassIndex].Trigger.ToString());
                 const auto& External = Item.External;
                 DreamGraph::FResources Resources;
                 for (const auto& R : P->Plan.Resources)
@@ -1151,13 +1229,15 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                             Texture = Graph.RegisterExternalTexture(*Cached);
                         else
                         {
-                            auto Desc = FRDGTextureDesc::Create2D(R.Size, DreamGraph::TextureFormat(R.ElementType),
-                                                                  FClearValueBinding::Black,
-                                                                  TexCreate_ShaderResource | TexCreate_UAV);
+                            const EPixelFormat Format = DreamGraph::TextureFormat(R.ElementType);
+                            const auto Flags = TexCreate_ShaderResource | TexCreate_UAV;
+                            const auto Desc = R.Kind == EDreamResourceKind::Texture2DArray
+                                ? FRDGTextureDesc::Create2DArray(R.Size, Format, FClearValueBinding::Black, Flags, uint16(R.Layers))
+                                : FRDGTextureDesc::Create2D(R.Size, Format, FClearValueBinding::Black, Flags);
                             Texture = Graph.CreateTexture(Desc, TEXT("Dcs.Texture"));
                             if (Persist)
                                 Storage.Textures.Add(R.Name, Graph.ConvertToExternalTexture(Texture));
-                            const bool bFloat = R.ElementType.StartsWith(TEXT("float"));
+                            const bool bFloat = !IsInteger(Format);
                             if (bFloat)
                                 AddClearUAVPass(Graph, Graph.CreateUAV(Texture), FVector4(0));
                             else

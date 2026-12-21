@@ -1,0 +1,40 @@
+// Headless data model, no textures or drawing. One tick is 250 ms.
+// Host uploads Nodes, Links and Epoch once, then dispatches range(0,liveCount).
+pipeline Logistics {
+    record Station { uint4 Stock; uint4 Meter; }
+    input Links:buffer<uint4>(capacity=65536);
+    state Nodes:buffer<Station>(capacity=65536);
+    state Epoch:buffer<uint>(capacity=1);
+    state Orders:buffer<uint4>(capacity=65536);
+    param Slots:uint=24;
+    param ExportOn:uint=1;
+    param PumpsOn:uint=1;
+    param Cut:uint=65536;
+
+    hlslfun Allocate {
+        threads=(32,1,1);
+        read Current:buffer<Station>; read Routes:buffer<uint4>; read Clock:buffer<uint>;
+        write Dispatches:buffer<uint4>;
+        param Budget:uint; param Collect:uint; param Pump:uint; param Offline:uint;
+        source=file("Logistics.hlsl"); entry=AllocateCS;
+    }
+    hlslfun Gather {
+        readwrite Accounts:buffer<Station>; read Routes:buffer<uint4>; read Clock:buffer<uint>;
+        read Accepted:buffer<uint4>;
+        source=file("Logistics.hlsl"); entry=GatherCS;
+    }
+    hlslfun Advance {
+        threads=(1,1,1);
+        readwrite TimeStep:buffer<uint>;
+        hlsl="""TimeStep[0] += 1u;""";
+    }
+    on tick {
+        pass AllocatePower {
+            run=Allocate; over=range(Sites); Current=Nodes; Routes=Links; Clock=Epoch;
+            Budget=Slots; Collect=ExportOn; Pump=PumpsOn; Offline=Cut; Dispatches=Orders;
+        }
+        // Gather only reads its own stock and frozen orders. No output scatter or per-edge atomics.
+        pass Settle {run=Gather; over=range(Sites); Accounts=Nodes; Routes=Links; Clock=Epoch; Accepted=Orders;}
+        pass Commit {run=Advance; over=one; TimeStep=Epoch;}
+    }
+}

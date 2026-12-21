@@ -44,6 +44,9 @@ pipeline Offset {
 | `state Agents : buffer<Agent>(capacity=10000);` | 管线实例拥有的跨次执行数据。实例首次创建时状态需要初始化。 |
 | `temp Work : buffer<float4>(capacity=4096);` | 单次触发期间传递中间结果，读取前必须在该次执行中有可达的写入。 |
 | `state Height : texture2d<float>(size=(257,257));` | 有固定尺寸的二维数据纹理。 |
+| `state Dye : texture2d<half4>(size=(256,320));` | 16 位浮点通道存储，32 位浮点计算。 |
+| `state Flow : texture2darray<half4>(size=(256,320,batch));` | 每个实例使用一层，第三维也可写明确的正整数。 |
+| `input Wicks : buffer<float4>(capacity=batch);` | 每个数组层对应一条输入记录。 |
 | `state Surface : texture2d<float4>(size=external);` | 要求宿主绑定现有的可写纹理，实际尺寸来自绑定资源。 |
 | `input Weather : texture2d<float4>(size=external);` | 从宿主提供的 `UTexture2D` 或二维 Render Target 读取。 |
 | `input Density : texture3d<float4>(size=external);` | 从宿主提供的 `UVolumeTexture` 读取体素及当前可用的 mip。 |
@@ -93,11 +96,30 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 
 把 `input Density : texture3d<float4>(size=external);` 连接到 `read Volume : texture3d<float4>;`，并在 `BindSimulationResources` 中通过 `Invocation.ExternalVolumeTextures.Add(TEXT("Density"), VolumeTexture);` 提供已创建渲染资源的 `UVolumeTexture`。普通二维资产使用 `Invocation.ExternalInputTextures.Add(TEXT("Weather"), WeatherTexture);`。每次提交都要提供所声明的外部纹理，二维 Render Target 仍通过 `Invocation.ExternalTextures` 绑定。
 
-体纹理端口使用 HLSL 的 `Texture3D<T>`，可以 `Volume.Load(int4(x, y, z, mip))`，也可以 `Volume.SampleLevel(DcsLinearWrap, uvw, lod)`。`DcsLinearWrap` 在三轴循环寻址，并在线性插值体素和相邻 mip 后返回结果，二维纹理也可共用。内嵌正文可以直接使用它。完整外部入口声明 `SamplerState DcsLinearWrap : register(s0);`，并声明相应的纹理端口。`s0` 是唯一的采样器槽。`Volume.GetDimensions(mip, width, height, depth, levels)` 返回绑定视图的实际尺寸和 mip 数。体积输入使用具名的其它派发资源、`fixed(x,y,z)` 或 `one` 确定工作范围。
+体纹理端口使用 HLSL 的 `Texture3D<T>`，可以 `Volume.Load(int4(x, y, z, mip))`，也可以 `Volume.SampleLevel(DcsLinearWrap, uvw, lod)`。`DcsLinearWrap` 在三轴循环寻址，并在线性插值体素和相邻 mip 后返回结果，二维纹理也可共用。内嵌正文可以直接使用它。另一种采样器 `DcsLinearClamp` 将越界坐标限制在边缘，适合流体平流。外部 HLSL 只使用其中一个采样器时，将使用的采样器声明在 `register(s0)`。同一入口同时使用两者时，Wrap 放在 `s0`，Clamp 放在 `s1`。按编译后实际使用的采样器确定槽位。内嵌正文可以直接用这两个名字。`Volume.GetDimensions(mip, width, height, depth, levels)` 返回绑定视图的实际尺寸和 mip 数。体积输入使用具名的其它派发资源、`fixed(x,y,z)` 或 `one` 确定工作范围。
 
 资产的 float 端口支持归一化与浮点纹理格式。整数端口使用对应的整数像素格式。采样遵循 UE 资产的 sRGB 设置和当前驻留的 mip，存储数值场时使用线性纹理资产。
 
+## 半精度存储与分层派发
+
+二维纹理和二维纹理数组支持 `half`、`half2` 与 `half4`，对应 R16F、RG16F 与 RGBA16F。声明和端口的精度必须匹配。外部 HLSL 仍然声明 `Texture2D<float4>` 或 `RWTexture2DArray<float4>` 等浮点视图。硬件写入时舍入，取样后按 float 运算。Buffer、记录、体积输入、标量参数保持原有类型。
+
+用 `DreamPipelineLanguage::CompileFile(Path, Plan, Error, N)` 或 `CompileText(Path, Text, Plan, Error, N)` 指定编译时批量大小。省略 N 时使用 1。只有 `capacity=batch` 和数组第三维使用这个值，显式层数不受影响。改变持久资源层数会改变布局，重建实例时需重新绑定输出。每轴最大 16384，层数 1 至 2048，单资源小于 2 GiB，还须符合当前 RHI 限制。
+
+数组的 `over=elements(Flow)` 覆盖宽、高、层数，内嵌正文可用 `Id.z` 取层、`Index` 读取连续展平索引。外部入口用 `SV_DispatchThreadID.z` 取层，裁剪尾组。数组按声明分配，也可通过 `Invocation.ExternalTextureArrays.Add(TEXT("Flow"), Target)` 绑定同尺寸同格式的 `UTextureRenderTarget2DArray`。写目标需启用 UAV，初始化要清除所有层时，在 Init 之前打开 `bTargetArraySlicesIndependently`。数组不接受 `size=external`。同一层的空间邻域取样用 `float3(uv, Id.z)`，层与层之间不会插值。
+
 ## 事件、范围和状态
+
+事件体内的 `repeat(N)` 将一组 pass 按顺序在编译时展开。以 [TorchFlow](../Pipelines/TorchFlow/TorchFlow.dcs) 的压力迭代为例，每轮先写 Scratch，再写回 Pressure。
+
+```text
+repeat(6) {
+    pass A { run=Relax; over=elements(Flow); DivIn=Div; PressureIn=Pressure; ScalarOut=Scratch; }
+    pass B { run=Relax; over=elements(Flow); DivIn=Div; PressureIn=Scratch; ScalarOut=Pressure; }
+}
+```
+
+执行计划依次生成 A_0、B_0、A_1、B_1，直至 B_5。展开后仍按每道 pass 校验临时数据流和绑定。次数必须是 1 到 1024 的整数字面量，循环体至少有一道 pass，不能嵌套，单条管线展开后限 4096 道 pass。
 
 `on init { ... }`、`on tick { ... }`、`on stroke { ... }` 和 `on changed(path, spacing) { ... }` 均为具名事件。宿主显式触发相应名称。`changed` 可带一组关注键，任一相关键改变即可执行。多个 pass 依源文件顺序安排；不同事件的临时资源互相隔离。只监听 `changed(path)` 的生产者无法保证在单独的 `changed(spacing)` 调用中已经提供数据，编译器会指出这种连接。
 
@@ -119,7 +141,7 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 
 Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定步长累计推进；没有 CPU 事件订阅或单次读回请求时，宿主把同一帧的多个子步作为一个 RDG 图提交。按下/松开计数在首个子步消费，按住状态传给每个子步。`MaxCatchUpSteps` 限制单帧补步数，超出部分由 `DroppedSimulationSeconds` 记录。`StepSimulation(dt)` 保持“一次显式步进”的语义。
 
-`ADreamGridSurface` 为规则网格提供 `SurfaceOffset` 与 `SurfaceNormal` 两个持久 `texture2d<float4>`。使用相同的固定纹理尺寸，网格顶点数将跟随管线声明。在 init 和 tick 中写入局部位移、局部法线，材质可在同一 GPU 上采样。`CellSize` 须与求解器使用的厘米尺度一致。自定义宿主可以在 `BindSimulationResources` 给任意事件提供所需的外部纹理。
+`ADreamGridSurface` 为规则网格提供 `SurfaceOffset` 与 `SurfaceNormal` 两个持久纹理，分别支持 `texture2d<float4>` 和 `texture2d<half4>`。使用相同的固定纹理尺寸，网格顶点数将跟随管线声明。在 init 和 tick 中写入局部位移、局部法线，材质可在同一 GPU 上采样。`CellSize` 须与求解器使用的厘米尺度一致。自定义宿主可以在 `BindSimulationResources` 给任意事件提供所需的外部纹理。
 
 ## 检查与执行计划
 

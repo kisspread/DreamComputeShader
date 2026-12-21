@@ -106,6 +106,154 @@ bool FDreamPipelineFrontEndTest::RunTest(const FString &)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamPipelineRepeatTest, "DreamComputeShader.Language.Repeat",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamPipelineRepeatTest::RunTest(const FString &)
+{
+    const FString Text = TEXT(R"DCS(pipeline Relaxation {
+        state Field:texture2d<half>(size=(8,7));
+        temp Work:texture2d<half>(size=(8,7));
+        hlslfun Copy {
+            threads=(8,8,1);
+            read Src:texture2d<half>; write Dst:texture2d<half>;
+            hlsl=""" Dst[Cell]=Src[Cell]; """;
+        }
+        on changed(shape,scale) {
+            repeat(6) {
+                pass Ping { run=Copy; over=elements(Field); Src=Field; Dst=Work; }
+                pass Pong { run=Copy; over=elements(Field); Src=Work; Dst=Field; }
+            }
+            pass Final { run=Copy; over=elements(Field); Src=Work; Dst=Field; }
+        }
+    })DCS");
+    FDreamPipelinePlan Plan;
+    FString Error;
+    if (!DreamDCSTests::Compile(Text, Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    if (!TestEqual(TEXT("Six pairs followed by one pass"), Plan.Passes.Num(), 13)) return false;
+    TestEqual(TEXT("First pass"), Plan.Passes[0].Name, FName(TEXT("Ping_0")));
+    TestEqual(TEXT("Body order"), Plan.Passes[1].Name, FName(TEXT("Pong_0")));
+    TestEqual(TEXT("Next iteration"), Plan.Passes[2].Name, FName(TEXT("Ping_1")));
+    TestEqual(TEXT("Last repeated pass"), Plan.Passes[11].Name, FName(TEXT("Pong_5")));
+    TestEqual(TEXT("Single pass keeps its name"), Plan.Passes[12].Name, FName(TEXT("Final")));
+    TestEqual(TEXT("Original source line retained"), Plan.Passes[11].Span.Line, 12);
+    TestTrue(TEXT("Event filter copied"), Plan.Passes[11].Watch.Contains(TEXT("shape")) &&
+             Plan.Passes[11].Watch.Contains(TEXT("scale")) && Plan.Passes[11].Trigger == TEXT("changed"));
+    TestEqual(TEXT("Half precision scalar"), Plan.Resources[0].Stride, 2);
+    const FString Hash = Plan.ProgramHash;
+    const FString Layout = Plan.LayoutHash;
+    struct FInvalid { const TCHAR *From; const TCHAR *To; const TCHAR *Message; };
+    const FInvalid Cases[] = {
+        {TEXT("repeat(6)"), TEXT("repeat(0)"), TEXT("Integer out of range")},
+        {TEXT("repeat(6)"), TEXT("repeat(1.5)"), TEXT("Expected an integer")},
+        {TEXT("repeat(6)"), TEXT("repeat(batch)"), TEXT("Expected an integer")},
+        {TEXT("repeat(6)"), TEXT("repeat(1025)"), TEXT("exceeds 1024")},
+        {TEXT("repeat(6)"), TEXT("repeat(2) {} repeat(6)"), TEXT("at least one pass")},
+        {TEXT("pass Ping"), TEXT("repeat(2) {} pass Ping"), TEXT("Nested repeat")},
+        {TEXT("pass Final"), TEXT("pass Ping_3"), TEXT("Duplicate name")},
+        {TEXT("pass Pong"), TEXT("pass Ping"), TEXT("Duplicate name")},
+        {TEXT("Src=Field; Dst=Work;"), TEXT("Src=Work; Dst=Field;"), TEXT("before it is produced")},
+        {TEXT("Src=Field; Dst=Work;"), TEXT("Typo=Field; Dst=Work;"), TEXT("test.dcs:11:")},
+        {TEXT("repeat(6)"), TEXT("repeat(1024) { pass A {run=Copy; over=one;} pass B {run=Copy; over=one;}"
+                                  "pass C {run=Copy; over=one;} pass D {run=Copy; over=one;} } repeat(6)"),
+            TEXT("4096 expanded passes")},
+    };
+    for (const auto &C : Cases)
+    {
+        TestFalse(C.Message, DreamDCSTests::Compile(Text.Replace(C.From, C.To, ESearchCase::CaseSensitive), Plan, Error));
+        TestTrue(TEXT("Repeat diagnostic at original source location"), Error.StartsWith(TEXT("test.dcs:")) && Error.Contains(C.Message));
+        TestEqual(TEXT("Invalid repeat preserves last plan"), Plan.ProgramHash, Hash);
+    }
+    TestTrue(TEXT("Change iteration count"), DreamDCSTests::Compile(Text.Replace(TEXT("repeat(6)"), TEXT("repeat(1)")), Plan, Error));
+    TestEqual(TEXT("One pair and final pass"), Plan.Passes.Num(), 3);
+    TestNotEqual(TEXT("Count changes program"), Plan.ProgramHash, Hash);
+    TestEqual(TEXT("Count alone preserves storage"), Plan.LayoutHash, Layout);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamPipelineLayeredTextureTest, "DreamComputeShader.Language.LayeredTextures",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FDreamPipelineLayeredTextureTest::RunTest(const FString &)
+{
+    const FString Text = TEXT(R"DCS(pipeline Fire {
+        input Sources:buffer<float4>(capacity=batch);
+        state Flow:texture2darray<half4>(size=(256,320,batch));
+        temp TempField:texture2darray<half2>(size=(8,8,2));
+        state Density:texture2d<half2>(size=external);
+        hlslfun Emit {
+            threads=(8,8,1);
+            read Values:buffer<float4>; write Out:texture2darray<half4>;
+            hlsl=""" Out[Id]=Values[Id.z]; """;
+        }
+        on tick { pass FireStep {run=Emit; over=elements(Flow); Values=Sources; Out=Flow;} }
+    })DCS");
+    FDreamPipelinePlan Plan;
+    FString Error;
+    const auto Compile = [&](const FString &Source, int32 BatchSize) {
+        return DreamPipelineLanguage::CompileText(TEXT("layers.dcs"), Source, Plan, Error, BatchSize);
+    };
+    if (!DreamDCSTests::Compile(Text, Plan, Error))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestEqual(TEXT("Default layer count"), Plan.FindResource(TEXT("Flow"))->Layers, 1);
+    TestEqual(TEXT("Default per-layer input capacity"), Plan.FindResource(TEXT("Sources"))->Capacity, 1);
+    const FString SingleProgram = Plan.ProgramHash;
+    const FString SingleLayout = Plan.LayoutHash;
+    if (!TestTrue(TEXT("Batch of twenty"), Compile(Text, 20))) return false;
+    const auto *Flow = Plan.FindResource(TEXT("Flow"));
+    TestTrue(TEXT("Distinct array kind"), Flow->Kind == EDreamResourceKind::Texture2DArray);
+    TestEqual(TEXT("Layer count"), Flow->Layers, 20);
+    TestEqual(TEXT("Capacity in texels"), Flow->Capacity, 256 * 320 * 20);
+    TestEqual(TEXT("RGBA16F stride"), Flow->Stride, 8);
+    TestEqual(TEXT("RG16F stride"), Plan.FindResource(TEXT("Density"))->Stride, 4);
+    TestEqual(TEXT("Per-layer input capacity"), Plan.FindResource(TEXT("Sources"))->Capacity, 20);
+    TestEqual(TEXT("Literal slice count stays fixed"), Plan.FindResource(TEXT("TempField"))->Layers, 2);
+    TestNotEqual(TEXT("Batch size affects program"), Plan.ProgramHash, SingleProgram);
+    TestNotEqual(TEXT("Batch size affects layout"), Plan.LayoutHash, SingleLayout);
+    TestTrue(TEXT("Dump shows resolved sizes and storage"), Plan.Dump().Contains(TEXT("Flow texture2darray<half4>")) &&
+             Plan.Dump().Contains(TEXT("size=(256,320,20)")));
+    const FString Program = Plan.ProgramHash;
+    struct FInvalid { const TCHAR *From; const TCHAR *To; const TCHAR *Message; };
+    const FInvalid Cases[] = {
+        {TEXT("size=(256,320,batch)"), TEXT("size=external"), TEXT("texture2darray requires")},
+        {TEXT("size=(256,320,batch)"), TEXT("size=(256,320)"), TEXT("Expected ','")},
+        {TEXT("size=(256,320,batch)"), TEXT("size=(256,320,0)"), TEXT("Integer out of range")},
+        {TEXT("size=(256,320,batch)"), TEXT("size=(1,1,2049)"), TEXT("2048 layers")},
+        {TEXT("size=(256,320,batch)"), TEXT("size=(16385,1,1)"), TEXT("16384")},
+        {TEXT("size=(256,320,batch)"), TEXT("size=(16384,16384,9)"), TEXT("addressable range")},
+        {TEXT("size=(256,320,batch)"), TEXT("size=(16384,16384,1)"), TEXT("2 GiB")},
+        {TEXT("write Out:texture2darray<half4>"), TEXT("write Out:texture2d<half4>"), TEXT("storage and element type")},
+        {TEXT("write Out:texture2darray<half4>"), TEXT("write Out:texture2darray<float4>"), TEXT("storage and element type")},
+        {TEXT("state Flow"), TEXT("input Flow"), TEXT("read-only")},
+        {TEXT("half4"), TEXT("half3"), TEXT("Unknown element type")},
+        {TEXT("buffer<float4>"), TEXT("buffer<half4>"), TEXT("Unknown element type")},
+        {TEXT("state Density:texture2d<half2>"), TEXT("input Density:texture3d<half2>"), TEXT("Unknown element type")},
+    };
+    for (const auto &C : Cases)
+    {
+        TestFalse(C.Message, Compile(Text.Replace(C.From, C.To, ESearchCase::CaseSensitive), 20));
+        TestTrue(TEXT("Source-located array diagnostic"), Error.StartsWith(TEXT("layers.dcs:")) && Error.Contains(C.Message));
+        TestEqual(TEXT("Invalid array declaration preserves plan"), Plan.ProgramHash, Program);
+    }
+    TestFalse(TEXT("Reject zero batch size"), Compile(Text, 0));
+    TestFalse(TEXT("Reject oversized batch size"), Compile(Text, 2049));
+    TestTrue(TEXT("Switch to full precision"), Compile(Text.Replace(TEXT("half4"), TEXT("float4")), 1));
+    TestNotEqual(TEXT("Precision affects layout"), Plan.LayoutHash, SingleLayout);
+    const FString Fixed = Text.Replace(TEXT("batch"), TEXT("2"));
+    TestTrue(TEXT("Explicit sizes compile"), Compile(Fixed, 1));
+    const FString FixedProgram = Plan.ProgramHash;
+    TestTrue(TEXT("Explicit sizes ignore batch size"), Compile(Fixed, 20));
+    TestEqual(TEXT("Unused batch value preserves hash"), Plan.ProgramHash, FixedProgram);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamPipelineVolumeInputTest, "DreamComputeShader.Language.VolumeInput",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

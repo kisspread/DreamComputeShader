@@ -1,0 +1,52 @@
+// The render targets Gas and Cut are also sampled by the scene materials.
+// Only the current 3D ring pose and velocity travel from the host to the GPU.
+pipeline FireRing {
+    input Pose:buffer<float4>(capacity=4);
+    state Gas:texture2d<half4>(size=(352,416));
+    state Cut:texture2d<half4>(size=(352,416));
+    state Pressure:texture2d<float>(size=(352,416));
+    temp Transported:texture2d<half4>(size=(352,416));
+    temp Provisional:texture2d<half4>(size=(352,416));
+    temp Divergence:texture2d<float>(size=(352,416));
+    temp Work:texture2d<float>(size=(352,416));
+
+    hlslfun CutRing {
+        read Controls:buffer<float4>; write Surface:texture2d<half4>;
+        source=file("FireRing.hlsl"); entry=SliceCS;
+    }
+    hlslfun Advect {
+        read Controls:buffer<float4>; read Wall:texture2d<half4>;
+        read Field:texture2d<half4>; write Result:texture2d<half4>;
+        source=file("FireRing.hlsl"); entry=AdvectCS;
+    }
+    hlslfun Burn {
+        read Controls:buffer<float4>; read Wall:texture2d<half4>;
+        read Field:texture2d<half4>; write Result:texture2d<half4>;
+        source=file("FireRing.hlsl"); entry=BurnCS;
+    }
+    hlslfun Measure {
+        read Wall:texture2d<half4>; read Field:texture2d<half4>; write ScalarOut:texture2d<float>;
+        source=file("FireRing.hlsl"); entry=DivergenceCS;
+    }
+    hlslfun Relax {
+        read Wall:texture2d<half4>; read PIn:texture2d<float>;
+        read DivIn:texture2d<float>; write ScalarOut:texture2d<float>;
+        source=file("FireRing.hlsl"); entry=JacobiCS;
+    }
+    hlslfun Constrain {
+        read Wall:texture2d<half4>; read PIn:texture2d<float>;
+        read Field:texture2d<half4>; write Result:texture2d<half4>;
+        source=file("FireRing.hlsl"); entry=ProjectCS;
+    }
+    on tick {
+        pass RingSlice {run=CutRing; over=elements(Cut); Controls=Pose; Surface=Cut;}
+        pass RingTransport {run=Advect; over=elements(Gas); Controls=Pose; Wall=Cut; Field=Gas; Result=Transported;}
+        pass RingBuoyancy {run=Burn; over=elements(Gas); Controls=Pose; Wall=Cut; Field=Transported; Result=Provisional;}
+        pass RingDivergence {run=Measure; over=elements(Gas); Wall=Cut; Field=Provisional; ScalarOut=Divergence;}
+        repeat(8) {
+            pass RingPressureA {run=Relax; over=elements(Gas); Wall=Cut; PIn=Pressure; DivIn=Divergence; ScalarOut=Work;}
+            pass RingPressureB {run=Relax; over=elements(Gas); Wall=Cut; PIn=Work; DivIn=Divergence; ScalarOut=Pressure;}
+        }
+        pass RingProject {run=Constrain; over=elements(Gas); Wall=Cut; Field=Provisional; PIn=Pressure; Result=Gas;}
+    }
+}

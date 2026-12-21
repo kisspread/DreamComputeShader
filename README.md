@@ -19,7 +19,14 @@
 | `/DreamComputeShader/Examples/PipelineLab/L_RiverMarket` | [Villagers.dcs](Pipelines/Villagers.dcs) · [操作与验证](Docs/RiverMarket.md) | 点选过桥的村民，按 B 关闭主桥，看同一人改走上游桥。N 招募，X 让选中的人离场。 |
 | `/DreamComputeShader/Examples/PipelineLab/L_WeaversWeir` | [浅水](Pipelines/ShallowBasin.dcs) · [布料](Pipelines/WindCloth.dcs) · [操作与验证](Docs/WeaversWeir.md) | 点击洗染池观察水波穿过导流口；按住空格使织物受风、碰到陶球，松手观察回落。1/2/3 切换总览、水池和布料镜头。 |
 | `/DreamComputeShader/Examples/PipelineLab/L_StonewaterReach` | [山溪求解](Pipelines/Watershed.dcs) · [操作与复刻范围](Docs/StonewaterReach.md) | 双泉汇流、岩阶跌水、闸前蓄水和湿滩。按 G 开闸，T / Y 控制水源，R 从干地放水，Tab 检查活跃 tile。 |
+| `/DreamComputeShader/Examples/PipelineLab/L_Cistern` | [Cistern.dcs](Pipelines/Cistern/Cistern.dcs) · [水箱、锅盆与浅水](Docs/Cistern.md) | 空格开关阀门，左键移动小盆，F 补水，D 排水，G 更换接水布局，Enter 自动演示。 |
+| `/DreamComputeShader/Examples/PipelineLab/L_FireRing` | [FireRing.dcs](Pipelines/FireRing/FireRing.dcs) · [圆环与桶火](Docs/FireRing.md) | 左键移动，Shift + 左键旋转，滚轮调深度。B 显示流体截面，C 切换阻挡，空格播放演示。 |
+| `/DreamComputeShader/Examples/PipelineLab/L_TorchFlow` | [TorchFlow.dcs](Pipelines/TorchFlow/TorchFlow.dcs) · [计算着色器](Pipelines/TorchFlow/TorchFlow.hlsl) · [使用说明](Docs/TorchFlow.md) | 单支和 20 支共用半精度分层管线。Play 后按空格自动演示。左键拖动火把，右键环绕，B 显示流体场，F 锁定面片朝向，H 重载管线。 |
 | `/DreamComputeShader/Examples/PipelineLab/L_ArchWorkshop` | [拱墙管线](Pipelines/ArchWorkshop.dcs) · [网格接法与验证](Docs/ArchWorkshop.md) | 按 O 开关石墙拱洞，用左右键移动洞口，从背面看穿墙体。B 让墙身弯曲，V 直接从当前几何测量表面积与体积。 |
+
+### 跨区物流实验
+
+运行 [PlayLogistics.cmd](Scripts/PlayLogistics.cmd)，按 Tab 离开与返回站点。4,096 个站按 4 Hz 更新库存，当前观察位置只构建一套近景组件。按 V 显式核对 CPU 与 DCS 全网状态。[操作及验证](Docs/Logistics.md) · [管线](Pipelines/Logistics/Logistics.dcs)
 
 ### 体积云计算示例
 

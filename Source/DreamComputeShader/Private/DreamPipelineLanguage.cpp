@@ -301,6 +301,14 @@ int32 BuiltinStride(const FString &Type)
     return 0;
 }
 
+int32 HalfTexelStride(const FString &Type)
+{
+    if (Type == TEXT("half")) return 2;
+    if (Type == TEXT("half2")) return 4;
+    if (Type == TEXT("half4")) return 8;
+    return 0;
+}
+
 FString HashString(const FString &Text)
 {
     FTCHARToUTF8 Bytes(*Text);
@@ -309,10 +317,11 @@ FString HashString(const FString &Text)
 
 const TCHAR *KindName(EDreamResourceKind K)
 {
-    return K == EDreamResourceKind::Buffer      ? TEXT("buffer")
-           : K == EDreamResourceKind::Counter   ? TEXT("counter")
-           : K == EDreamResourceKind::Texture3D ? TEXT("texture3d")
-                                                : TEXT("texture2d");
+    return K == EDreamResourceKind::Buffer           ? TEXT("buffer")
+           : K == EDreamResourceKind::Counter        ? TEXT("counter")
+           : K == EDreamResourceKind::Texture3D      ? TEXT("texture3d")
+           : K == EDreamResourceKind::Texture2DArray ? TEXT("texture2darray")
+                                                     : TEXT("texture2d");
 }
 const TCHAR *LifeName(EDreamResourceLife K)
 {
@@ -322,7 +331,8 @@ const TCHAR *LifeName(EDreamResourceLife K)
 class FParser
 {
   public:
-    FParser(const FString &Filename, const FString &Source, FString &OutError) : Lexer(Filename, Source), Error(OutError)
+    FParser(const FString &Filename, const FString &Source, FString &OutError, int32 InBatchSize)
+        : Lexer(Filename, Source), Error(OutError), BatchSize(InBatchSize)
     {
         Plan.SourceFile = Filename;
         Advance();
@@ -364,15 +374,19 @@ class FParser
     }
 
     FDreamPipelinePlan Plan;
+    bool bUsesBatch = false;
 
   private:
     FLexer Lexer;
     FString &Error;
+    const int32 BatchSize;
+    static constexpr int32 MaxLayers = 2048;
     FToken Token;
     bool bOk = true;
     TMap<FName, FDreamSourceSpan> Symbols;
     TMap<FName, FDreamSourceSpan> PassNames;
-    TMap<FString, FDreamSourceSpan> BindingSpans;
+    TMap<FName, TMap<FName, FDreamSourceSpan>> BindingSpans;
+    static constexpr int32 MaxExpandedPasses = 4096;
 
     void Advance()
     {
@@ -416,6 +430,11 @@ class FParser
     {
         const auto S = Token.Span;
         const FString Spelling = Identifier();
+        if (Spelling.Len() >= NAME_SIZE)
+        {
+            Fail(S, TEXT("Identifier too long"));
+            return NAME_None;
+        }
         const FName Id(*Spelling);
         if (Id.IsNone())
             Fail(S, TEXT("Name 'None' is reserved"));
@@ -447,6 +466,19 @@ class FParser
         Advance();
         return static_cast<int32>(Value);
     }
+    int32 CountOrBatch()
+    {
+        const auto At = Token.Span;
+        if (!Accept(TEXT("batch")))
+            return Integer(1);
+        bUsesBatch = true;
+        if (BatchSize < 1 || BatchSize > MaxLayers)
+        {
+            Fail(At, TEXT("batch must be in [1,2048]"));
+            return 1;
+        }
+        return BatchSize;
+    }
     void Shape(EDreamResourceKind &Kind, FString &Element)
     {
         if (Accept(TEXT("counter")))
@@ -459,11 +491,13 @@ class FParser
             Kind = EDreamResourceKind::Buffer;
         else if (Accept(TEXT("texture2d")))
             Kind = EDreamResourceKind::Texture2D;
+        else if (Accept(TEXT("texture2darray")))
+            Kind = EDreamResourceKind::Texture2DArray;
         else if (Accept(TEXT("texture3d")))
             Kind = EDreamResourceKind::Texture3D;
         else
         {
-            Fail(Token.Span, TEXT("Expected buffer<T>, texture2d<T>, texture3d<T>, or counter"));
+            Fail(Token.Span, TEXT("Expected buffer<T>, texture2d<T>, texture2darray<T>, texture3d<T>, or counter"));
             return;
         }
         Expect(TEXT("<"));
@@ -494,12 +528,15 @@ class FParser
             Expect(TEXT("="));
             Expect(TEXT("external"));
         }
-        else if (R.Kind == EDreamResourceKind::Texture2D)
+        else if (R.Kind == EDreamResourceKind::Texture2D || R.Kind == EDreamResourceKind::Texture2DArray)
         {
+            const bool bArray = R.Kind == EDreamResourceKind::Texture2DArray;
             Expect(TEXT("size"));
             Expect(TEXT("="));
             if (Accept(TEXT("external")))
             {
+                if (bArray)
+                    Fail(S, TEXT("texture2darray requires size=(width,height,layers)"));
                 if (Life == EDreamResourceLife::Temp)
                     Fail(S, TEXT("An external texture cannot be temporary"));
             }
@@ -509,19 +546,28 @@ class FParser
                 R.Size.X = Integer(1);
                 Expect(TEXT(","));
                 R.Size.Y = Integer(1);
+                if (bArray)
+                {
+                    Expect(TEXT(","));
+                    R.Layers = CountOrBatch();
+                    if (R.Layers > MaxLayers)
+                        Fail(S, TEXT("texture2darray exceeds 2048 layers"));
+                }
+                if (R.Size.X > 16384 || R.Size.Y > 16384)
+                    Fail(S, TEXT("Texture dimensions exceed the D3D12 limit of 16384"));
                 Expect(TEXT(")"));
             }
-            const int64 Count = int64(R.Size.X) * R.Size.Y;
-            if (Count > MAX_int32)
+            const int64 Plane = int64(R.Size.X) * R.Size.Y;
+            if (Plane > MAX_int32 / R.Layers)
                 Fail(S, TEXT("Texture size exceeds addressable range"));
             else
-                R.Capacity = static_cast<int32>(Count);
+                R.Capacity = static_cast<int32>(Plane * R.Layers);
         }
         else
         {
             Expect(TEXT("capacity"));
             Expect(TEXT("="));
-            R.Capacity = Integer(1);
+            R.Capacity = CountOrBatch();
         }
         Expect(TEXT(")"));
         Expect(TEXT(";"));
@@ -586,7 +632,7 @@ class FParser
         FDreamRecordDecl R;
         R.Span = S;
         R.Name = Unique(Symbols);
-        if (BuiltinStride(R.Name.ToString()))
+        if (BuiltinStride(R.Name.ToString()) || HalfTexelStride(R.Name.ToString()))
             Fail(S, TEXT("Record shadows a built-in type"));
         Expect(TEXT("{"));
         TMap<FName, FDreamSourceSpan> Fields;
@@ -756,6 +802,93 @@ class FParser
         Expect(TEXT(")"));
         return D;
     }
+    struct FPassTemplate
+    {
+        FDreamPassDecl Pass;
+        FDreamSourceSpan NameSpan;
+        TMap<FName, FDreamSourceSpan> Bindings;
+    };
+
+    FPassTemplate ParsePass(FName Trigger, const TArray<FName> &Watch)
+    {
+        FPassTemplate Result;
+        auto &P = Result.Pass;
+        P.Span = Token.Span;
+        P.Trigger = Trigger;
+        P.Watch = Watch;
+        Expect(TEXT("pass"));
+        Result.NameSpan = Token.Span;
+        P.Name = Name();
+        Expect(TEXT("{"));
+        bool bRun = false, bOver = false;
+        while (bOk && !Accept(TEXT("}")))
+        {
+            const FDreamSourceSpan At = Token.Span;
+            if (Accept(TEXT("run")))
+            {
+                if (bRun)
+                    Fail(At, TEXT("Duplicate run declaration"));
+                bRun = true;
+                Expect(TEXT("="));
+                P.Kernel = Name();
+            }
+            else if (Accept(TEXT("over")))
+            {
+                if (bOver)
+                    Fail(At, TEXT("Duplicate over declaration"));
+                bOver = true;
+                Expect(TEXT("="));
+                P.Domain = Domain();
+            }
+            else
+            {
+                const FName Port = Name();
+                Expect(TEXT("="));
+                const FName ResourceName = Name();
+                if (P.Bindings.Contains(Port))
+                    Fail(At, TEXT("Duplicate port binding"));
+                P.Bindings.Add(Port, ResourceName);
+                Result.Bindings.Add(Port, At);
+            }
+            Expect(TEXT(";"));
+        }
+        if (!bRun || !bOver)
+            Fail(P.Span, TEXT("Pass requires run and over"));
+        Accept(TEXT(";"));
+        return Result;
+    }
+
+    void EmitPass(FPassTemplate Item, int32 Iteration = INDEX_NONE)
+    {
+        if (!bOk)
+            return;
+        auto &P = Item.Pass;
+        if (Plan.Passes.Num() >= MaxExpandedPasses)
+        {
+            Fail(P.Span, TEXT("Pipeline exceeds 4096 expanded passes"));
+            return;
+        }
+        if (Iteration != INDEX_NONE)
+        {
+            const FString Generated = FString::Printf(TEXT("%s_%d"), *P.Name.ToString(), Iteration);
+            if (Generated.Len() >= NAME_SIZE)
+            {
+                Fail(Item.NameSpan, TEXT("Expanded pass name too long"));
+                return;
+            }
+            P.Name = FName(*Generated);
+        }
+        if (const auto *Earlier = PassNames.Find(P.Name))
+        {
+            Fail(Item.NameSpan, FString::Printf(TEXT("Duplicate name '%s' (first declared at line %d)"),
+                                               *P.Name.ToString(), Earlier->Line));
+            return;
+        }
+        PassNames.Add(P.Name, Item.NameSpan);
+        BindingSpans.Add(P.Name, MoveTemp(Item.Bindings));
+        Plan.Passes.Add(MoveTemp(P));
+    }
+
     void Event()
     {
         const FName Trigger = Name();
@@ -776,49 +909,41 @@ class FParser
         Expect(TEXT("{"));
         while (bOk && !Accept(TEXT("}")))
         {
-            FDreamPassDecl P;
-            P.Span = Token.Span;
-            P.Trigger = Trigger;
-            P.Watch = Watch;
-            Expect(TEXT("pass"));
-            P.Name = Unique(PassNames);
+            const auto At = Token.Span;
+            if (!Accept(TEXT("repeat")))
+            {
+                EmitPass(ParsePass(Trigger, Watch));
+                continue;
+            }
+            Expect(TEXT("("));
+            const int32 Count = Integer(1);
+            if (Count > 1024)
+                Fail(At, TEXT("repeat count exceeds 1024"));
+            Expect(TEXT(")"));
             Expect(TEXT("{"));
-            bool bRun = false, bOver = false;
+            // Parse the body once and expand in iteration order. Each emitted pass
+            // keeps its original source locations for the normal validation path.
+            TArray<FPassTemplate> Body;
             while (bOk && !Accept(TEXT("}")))
             {
-                const FDreamSourceSpan At = Token.Span;
-                if (Accept(TEXT("run")))
+                if (Accept(TEXT("repeat")))
                 {
-                    if (bRun)
-                        Fail(At, TEXT("Duplicate run declaration"));
-                    bRun = true;
-                    Expect(TEXT("="));
-                    P.Kernel = Name();
+                    Fail(At, TEXT("Nested repeat is not supported"));
+                    return;
                 }
-                else if (Accept(TEXT("over")))
+                if (Body.Num() >= (MaxExpandedPasses - Plan.Passes.Num()) / Count)
                 {
-                    if (bOver)
-                        Fail(At, TEXT("Duplicate over declaration"));
-                    bOver = true;
-                    Expect(TEXT("="));
-                    P.Domain = Domain();
+                    Fail(At, TEXT("Pipeline exceeds 4096 expanded passes"));
+                    return;
                 }
-                else
-                {
-                    const FName Port = Name();
-                    Expect(TEXT("="));
-                    const FName ResourceName = Name();
-                    if (P.Bindings.Contains(Port))
-                        Fail(At, TEXT("Duplicate port binding"));
-                    P.Bindings.Add(Port, ResourceName);
-                    BindingSpans.Add(P.Name.ToString() + TEXT(".") + Port.ToString(), At);
-                }
-                Expect(TEXT(";"));
+                Body.Add(ParsePass(Trigger, Watch));
             }
-            if (!bRun || !bOver)
-                Fail(P.Span, TEXT("Pass requires run and over"));
+            if (Body.IsEmpty())
+                Fail(At, TEXT("repeat requires at least one pass"));
             Accept(TEXT(";"));
-            Plan.Passes.Add(MoveTemp(P));
+            for (int32 I = 0; bOk && I < Count; ++I)
+                for (const auto &Item : Body)
+                    EmitPass(Item, I);
         }
     }
     void Output(const FDreamSourceSpan &S)
@@ -903,25 +1028,27 @@ bool FParser::Validate()
     TMap<FString, int32> RecordStrides;
     for (const auto &R : Plan.Records)
         RecordStrides.Add(R.Name.ToString(), R.Stride);
-    auto StrideOf = [&](const FString &T)
+    auto StrideOf = [&](EDreamResourceKind Kind, const FString &T)
     {
+        if (Kind == EDreamResourceKind::Texture2D || Kind == EDreamResourceKind::Texture2DArray)
+            if (const int32 HalfBytes = HalfTexelStride(T))
+                return HalfBytes;
+        if (Kind != EDreamResourceKind::Buffer && Kind != EDreamResourceKind::Counter)
+        {
+            if (T != TEXT("float") && T != TEXT("float2") && T != TEXT("float4") &&
+                T != TEXT("uint") && T != TEXT("uint2") && T != TEXT("uint4") && T != TEXT("int"))
+                return 0;
+            return BuiltinStride(T);
+        }
         const int32 Basic = BuiltinStride(T);
         return Basic ? Basic : RecordStrides.FindRef(T);
     };
     for (auto &R : Plan.Resources)
     {
-        R.Stride = StrideOf(R.ElementType);
+        R.Stride = StrideOf(R.Kind, R.ElementType);
         if (!R.Stride)
         {
-            Fail(R.Span, TEXT("Unknown element type '") + R.ElementType + TEXT("'"));
-            return false;
-        }
-        if ((R.Kind == EDreamResourceKind::Texture2D || R.Kind == EDreamResourceKind::Texture3D) &&
-            R.ElementType != TEXT("float") && R.ElementType != TEXT("float2") &&
-            R.ElementType != TEXT("float4") && R.ElementType != TEXT("uint") && R.ElementType != TEXT("uint2") &&
-            R.ElementType != TEXT("uint4") && R.ElementType != TEXT("int"))
-        {
-            Fail(R.Span, TEXT("Texture elements must be int or float/uint with 1, 2 or 4 components"));
+            Fail(R.Span, TEXT("Unknown element type '") + R.ElementType + TEXT("' for ") + KindName(R.Kind));
             return false;
         }
         if (int64(R.Stride) * R.Capacity > MAX_int32)
@@ -950,9 +1077,9 @@ bool FParser::Validate()
         }
         for (const auto &Port : K.Ports)
         {
-            if (!StrideOf(Port.ElementType))
+            if (!StrideOf(Port.Kind, Port.ElementType))
             {
-                Fail(Port.Span, TEXT("Unknown port element type '") + Port.ElementType + TEXT("'"));
+                Fail(Port.Span, TEXT("Unknown port element type '") + Port.ElementType + TEXT("' for ") + KindName(Port.Kind));
                 return false;
             }
             if (Port.Access == EDreamPortAccess::Param && Port.ElementType != TEXT("float") && Port.ElementType != TEXT("uint") &&
@@ -995,7 +1122,7 @@ bool FParser::Validate()
                     [&](const FDreamKernelPort &Port)
                     { return Port.Name.ToString().Equals(Entry.Key.ToString(), ESearchCase::CaseSensitive); }))
             {
-                Fail(BindingSpans.FindChecked(P.Name.ToString() + TEXT(".") + Entry.Key.ToString()),
+                Fail(BindingSpans.FindChecked(P.Name).FindChecked(Entry.Key),
                      TEXT("Unknown port '") + Entry.Key.ToString() + TEXT("' on ") + P.Kernel.ToString());
                 return false;
             }
@@ -1009,7 +1136,7 @@ bool FParser::Validate()
                 Fail(P.Span, TEXT("Missing binding for '") + Port.Name.ToString() + TEXT("'"));
                 return false;
             }
-            const auto &At = BindingSpans.FindChecked(P.Name.ToString() + TEXT(".") + Port.Name.ToString());
+            const auto &At = BindingSpans.FindChecked(P.Name).FindChecked(Port.Name);
             if (Port.Access == EDreamPortAccess::Param)
             {
                 const auto *Scalar = Plan.FindParam(*Bound);
@@ -1213,6 +1340,8 @@ bool FParser::Validate()
             continue;
         FString Row = FString::Printf(TEXT("%s|%s|%s|%s|%d|%d|%d|%s"), LifeName(R.Life), *R.Name.ToString(), KindName(R.Kind),
                                       *R.ElementType, R.Capacity, R.Size.X, R.Size.Y, *R.CounterFor.ToString());
+        if (R.Kind == EDreamResourceKind::Texture2DArray)
+            Row += FString::Printf(TEXT("|layers=%d"), R.Layers);
         for (const auto &Record : Plan.Records)
             if (Record.Name.ToString() == R.ElementType)
                 for (const auto &F : Record.Fields)
@@ -1242,8 +1371,13 @@ FString FDreamPipelinePlan::Dump() const
 {
     FString Out = FString::Printf(TEXT("pipeline %s\nlayout %s\nprogram %s\n"), *Name.ToString(), *LayoutHash, *ProgramHash);
     for (const auto &R : Resources)
-        Out += FString::Printf(TEXT("  %s %s %s<%s> capacity=%d stride=%d\n"), DreamDCS::LifeName(R.Life), *R.Name.ToString(),
+    {
+        Out += FString::Printf(TEXT("  %s %s %s<%s> capacity=%d stride=%d"), DreamDCS::LifeName(R.Life), *R.Name.ToString(),
                                DreamDCS::KindName(R.Kind), *R.ElementType, R.Capacity, R.Stride);
+        if (R.Kind == EDreamResourceKind::Texture2DArray)
+            Out += FString::Printf(TEXT(" size=(%d,%d,%d)"), R.Size.X, R.Size.Y, R.Layers);
+        Out += TEXT("\n");
+    }
     for (const auto &P : Params)
         Out += FString::Printf(TEXT("  param %s %s = %.9g\n"), *P.Type, *P.Name.ToString(), P.DefaultValue);
     for (const auto &A : Actions)
@@ -1314,11 +1448,19 @@ FString FDreamPipelinePlan::Dump() const
 bool DreamPipelineLanguage::CompileText(const FString &Filename, const FString &Source, FDreamPipelinePlan &OutPlan,
                                         FString &Error)
 {
+    return CompileText(Filename, Source, OutPlan, Error, 1);
+}
+
+bool DreamPipelineLanguage::CompileText(const FString &Filename, const FString &Source, FDreamPipelinePlan &OutPlan,
+                                        FString &Error, int32 BatchSize)
+{
     Error.Reset();
-    DreamDCS::FParser Parser(Filename, Source, Error);
+    DreamDCS::FParser Parser(Filename, Source, Error, BatchSize);
     if (!Parser.Parse())
         return false;
     FString Contents = Source;
+    if (Parser.bUsesBatch)
+        Contents += FString::Printf(TEXT("\nbatch=%d"), BatchSize);
     for (const auto &K : Parser.Plan.Kernels)
         if (K.bExternal)
             Contents += TEXT("\n") + K.SourceFile + TEXT("|") + DreamDCS::HashString(K.Source);
@@ -1328,11 +1470,15 @@ bool DreamPipelineLanguage::CompileText(const FString &Filename, const FString &
 }
 bool DreamPipelineLanguage::CompileFile(const FString &Filename, FDreamPipelinePlan &OutPlan, FString &Error)
 {
+    return CompileFile(Filename, OutPlan, Error, 1);
+}
+bool DreamPipelineLanguage::CompileFile(const FString &Filename, FDreamPipelinePlan &OutPlan, FString &Error, int32 BatchSize)
+{
     FString Source;
     if (!FFileHelper::LoadFileToString(Source, *Filename))
     {
         Error = DreamDCS::Diagnostic({Filename, 1, 1, 1, 1}, TEXT("Could not open pipeline file"));
         return false;
     }
-    return CompileText(Filename, Source, OutPlan, Error);
+    return CompileText(Filename, Source, OutPlan, Error, BatchSize);
 }

@@ -6,12 +6,12 @@ public class DreamComputeShaderExamples : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "DreamComputeShader", "InputCore" });
-        PrivateDependencyModuleNames.Add("ProceduralMeshComponent");
+        PrivateDependencyModuleNames.AddRange(new[] { "ProceduralMeshComponent", "Projects", "RHI", "RenderCore" });
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.AddRange(new[]
             {
-                "UnrealEd", "Slate", "SlateCore", "EditorFramework", "RHI", "RenderCore",
+                "UnrealEd", "Slate", "SlateCore", "EditorFramework",
                 "AssetRegistry", "MeshDescription", "StaticMeshDescription"
             });
         }

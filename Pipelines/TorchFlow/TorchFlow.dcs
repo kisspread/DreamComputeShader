@@ -1,0 +1,46 @@
+// A single program describes both the one-slice torch and N independent torches.
+// CompileFile(..., BatchSize) resolves "batch". DCS owns the R32F pressure history.
+pipeline TorchFlow {
+    input Wicks:buffer<float4>(capacity=batch);
+    state Flow:texture2darray<half4>(size=(256,320,batch));
+    state Pressure:texture2darray<float>(size=(256,320,batch));
+    temp Advected:texture2darray<half4>(size=(256,320,batch));
+    temp Forced:texture2darray<half4>(size=(256,320,batch));
+    temp Div:texture2darray<float>(size=(256,320,batch));
+    temp Scratch:texture2darray<float>(size=(256,320,batch));
+
+    hlslfun Transport {
+        read WickData:buffer<float4>;
+        read Field:texture2darray<half4>; write Result:texture2darray<half4>;
+        source=file("TorchFlow.hlsl"); entry=AdvectCS;
+    }
+    hlslfun Burn {
+        read WickData:buffer<float4>;
+        read Field:texture2darray<half4>; write Result:texture2darray<half4>;
+        source=file("TorchFlow.hlsl"); entry=ForceCS;
+    }
+    hlslfun Measure {
+        read Field:texture2darray<half4>; write ScalarOut:texture2darray<float>;
+        source=file("TorchFlow.hlsl"); entry=DivergenceCS;
+    }
+    hlslfun Relax {
+        read PressureIn:texture2darray<float>; read DivIn:texture2darray<float>; write ScalarOut:texture2darray<float>;
+        source=file("TorchFlow.hlsl"); entry=JacobiCS;
+    }
+    hlslfun Correct {
+        read Field:texture2darray<half4>; read PressureIn:texture2darray<float>; write Result:texture2darray<half4>;
+        source=file("TorchFlow.hlsl"); entry=ProjectCS;
+    }
+
+    on tick {
+        pass TorchAdvect { run=Transport; over=elements(Flow); WickData=Wicks; Field=Flow; Result=Advected; }
+        pass TorchForce { run=Burn; over=elements(Flow); WickData=Wicks; Field=Advected; Result=Forced; }
+        pass TorchDivergence { run=Measure; over=elements(Flow); Field=Forced; ScalarOut=Div; }
+        // Each pair returns the latest pressure to its persistent target.
+        repeat(6) {
+            pass TorchJacobiA { run=Relax; over=elements(Flow); DivIn=Div; PressureIn=Pressure; ScalarOut=Scratch; }
+            pass TorchJacobiB { run=Relax; over=elements(Flow); DivIn=Div; PressureIn=Scratch; ScalarOut=Pressure; }
+        }
+        pass TorchProject { run=Correct; over=elements(Flow); Field=Forced; PressureIn=Pressure; Result=Flow; }
+    }
+}

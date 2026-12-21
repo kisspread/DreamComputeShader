@@ -9,7 +9,8 @@ enum class EDreamResourceKind : uint8
     Buffer,
     Texture2D,
     Counter,
-    Texture3D
+    Texture3D,
+    Texture2DArray
 };
 enum class EDreamResourceLife : uint8
 {
@@ -48,12 +49,13 @@ struct FDreamResourceDecl
     FName Name;
     EDreamResourceKind Kind = EDreamResourceKind::Buffer;
     EDreamResourceLife Life = EDreamResourceLife::State;
-    FString ElementType; // HLSL type, e.g. float4. Counters are one uint.
+    FString ElementType; // Storage type. half/half2/half4 textures expose float/float2/float4 in HLSL.
     int32 Stride = 0;
-    int32 Capacity = 0; // records (for Texture2D: Size.X * Size.Y)
+    int32 Capacity = 0; // records (for fixed textures: Size.X * Size.Y * Layers)
     FIntPoint Size = FIntPoint::ZeroValue;
     FName CounterFor; // counter bound to this resource's capacity
     FDreamSourceSpan Span;
+    int32 Layers = 1; // Only texture2darray declares a slice count.
 };
 
 struct FDreamParamDecl
@@ -191,4 +193,8 @@ namespace DreamPipelineLanguage
 DREAMCOMPUTESHADER_API bool CompileFile(const FString &Filename, FDreamPipelinePlan &OutPlan, FString &Error);
 DREAMCOMPUTESHADER_API bool CompileText(const FString &Filename, const FString &Source, FDreamPipelinePlan &OutPlan,
                                         FString &Error);
+// Resolve size=(width,height,batch) and capacity=batch at compile time. The overloads above use one layer.
+DREAMCOMPUTESHADER_API bool CompileFile(const FString &Filename, FDreamPipelinePlan &OutPlan, FString &Error, int32 BatchSize);
+DREAMCOMPUTESHADER_API bool CompileText(const FString &Filename, const FString &Source, FDreamPipelinePlan &OutPlan,
+                                        FString &Error, int32 BatchSize);
 } // namespace DreamPipelineLanguage
