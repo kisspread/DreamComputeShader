@@ -1,6 +1,6 @@
 # 从标准库开始
 
-在 UE 5.8.4 的 DreamGroundDemo 工程打开 `/DreamComputeShader/Examples/PipelineLab/L_SplineStairs` 或 `L_Crowd`。编辑器和运行时共用 `DreamPipelineActor`，由 Actor 的 Pipeline File 决定执行哪份程序。脚本保存在 `Plugins/DreamComputeShader/Pipelines`，Actor 的 `plugin:` 路径从这个目录解析。自定义脚本可以使用工程相对路径或绝对路径。
+在 UE 5.8.4 的 DreamGroundDemo 工程打开 `/DreamComputeShader/Examples/PipelineLab/L_SplineStairs` 或 `L_Crowd`。编辑器和运行时共用 `DreamPipelineActor`，由 Actor 的 Pipeline File 决定执行哪份程序。脚本保存在 `Engine/Plugins/Marketplace/DreamComputeShader/Pipelines`，Actor 的 `plugin:` 路径从这个目录解析。自定义脚本可以使用工程相对路径或绝对路径。
 
 ## 修改一条样条
 
@@ -60,8 +60,8 @@
 新增 Dream Ground 默认使用 `plugin:Ground.dcs`。Road 和 Shape 在相同脏矩形上按顺序更新跨帧的地面纹理。既有 `.hlsl` 笔刷入口继续可读，可在[地面编辑指南](GroundEditing.md)查看编辑、撤销和资产烘焙。
 
 ```powershell
-.\Scripts\dcs.ps1 check .\Plugins\DreamComputeShader\Pipelines\SplineStairs.dcs
-.\Scripts\dcs.ps1 dump .\Plugins\DreamComputeShader\Pipelines\Crowd.dcs
+.\Scripts\dcs.ps1 check X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\Pipelines\SplineStairs.dcs
+.\Scripts\dcs.ps1 dump X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\Pipelines\Crowd.dcs
 ```
 
 check 在独立进程中检查 DSL 结构和连接。dump 列出静态执行计划。HLSL 编译和反射一致性在目标 GPU 环境加载时检查。Actor 的 DumpPlan() 也返回最近一次执行的工作范围和关联资源。InspectFloats / InspectIntegers 是显式同步调试快照。详见 PipelineLanguage.md 的语法。

@@ -2,6 +2,8 @@
 
 面向 UE 5.8.4 / Win64 / D3D12 的 GPU 计算管线插件。用独立的 `.dcs` 编排资源、事件和计算阶段。绘制时可以使用已有网格的实例，也可以把计算生成的顶点、法线和索引直接接入 UE。计算代码支持内嵌 HLSL 和外部 HLSL 入口。
 
+本机使用引擎级安装。DCS 和 Compushady 各自独立维护在 X:/UnrealEngine/Engine/Plugins/Marketplace。项目直接启用 DreamComputeShader，编辑器浏览资产时勾选 Show Engine Content 和 Show Plugin Content。插件脚本默认使用 X:/MyUnreal/DreamComputeShader 作为示例宿主，可通过 DCS_DEMO_ROOT 覆盖。
+
 本插件依赖 Compushady 与 UE 内置的 ProceduralMeshComponent。示例需要 Win64 D3D12 SM6。可直接打开 [DreamComputeShaderDemo](https://github.com/kisspread/DreamComputeShaderDemo) 中已配置依赖的工程。
 
 ## 运行示例
@@ -62,3 +64,12 @@
 ## 脚本
 
 [示例与验证脚本](Scripts) 可从 UE 的 Python 控制台以绝对路径运行，也可以通过 Unreal Bridge 的 exec-file 执行。生成阶段依赖 UE 的 Python Editor Script Plugin、Editor Scripting Utilities 和 Geometry Script。随插件发布的地图与资产可以直接打开。截图和测试结果写入当前项目的 Saved/Validation。
+
+## 本机共享安装校验
+
+在插件根目录用 PowerShell 7 执行以下命令。脚本只检查插件搜索目录，排除未参与加载的 Cook 和 Stage 副本。可用 -ProjectRoot 指定新的宿主目录。
+
+```powershell
+.\Scripts\CheckSharedPlugins.ps1 -CheckBuild
+.\Scripts\CheckSharedPlugins.ps1 -CheckBuild -EditorLog X:\UnrealEngine\ZerolGames\ZerolUe\Saved\Logs\ZerolUe.log
+```

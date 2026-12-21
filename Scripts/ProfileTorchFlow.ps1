@@ -1,7 +1,7 @@
 # Run from a local DreamGroundDemo checkout using the same camera, time step and precision.
 param([string]$EngineRoot='X:\UnrealEngine')
 $ErrorActionPreference = 'Stop'
-$Root = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+$Root = if ($env:DCS_DEMO_ROOT) { (Resolve-Path -LiteralPath $env:DCS_DEMO_ROOT).Path } else { 'X:\MyUnreal\DreamComputeShader' }
 $Project = (Resolve-Path "$Root\DreamGroundDemo.uproject").Path
 $Editor = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 $Out = Join-Path $Root 'Saved\Validation\TorchFlow'

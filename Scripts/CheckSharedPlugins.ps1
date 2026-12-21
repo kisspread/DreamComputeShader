@@ -1,0 +1,89 @@
+# Read-only. Check source roots before building, or verify DLLs and editor logs after a build.
+[CmdletBinding()]
+param(
+    [string[]]$ProjectRoot = @(
+        'X:\UnrealEngine\ZerolGames\ZerolUe',
+        'X:\MyUnreal\DreamComputeShader',
+        'X:\UnrealEngine\ZerolGames\ZerolUe\Experiments\CloudDrift',
+        'X:\UnrealEngine\ZerolGames\ZerolUe\Experiments\DreamFortificationsQA',
+        'X:\MyUnreal\DreamComputeShader\Saved\DcsHost'
+    ),
+    [string]$EngineRoot = 'X:\UnrealEngine',
+    [switch]$CheckBuild,
+    [string[]]$EditorLog
+)
+$ErrorActionPreference='Stop'
+$engine=Join-Path $EngineRoot 'Engine'
+$market=Join-Path $engine 'Plugins\Marketplace'
+$names=@('DreamComputeShader','Compushady')
+$problems=[Collections.Generic.List[string]]::new()
+function Test-PluginTree([string]$Base,[bool]$AtEngine) {
+    if(!(Test-Path -LiteralPath $Base -PathType Container)){return}
+    $todo=[Collections.Generic.Stack[string]]::new()
+    $todo.Push([IO.Path]::GetFullPath($Base))
+    $visited=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    while($todo.Count){
+        $dir=$todo.Pop()
+        $item=Get-Item -LiteralPath $dir -Force
+        $real=$dir
+        if($item.LinkType){
+            $real=$item.ResolveLinkTarget($true).FullName
+            if(!$real -or !(Test-Path -LiteralPath $real)){continue}
+        }
+        if(!$visited.Add($real)){continue}
+        $files=@([IO.Directory]::EnumerateFiles($dir,'*.uplugin'))
+        foreach($file in $files){
+            $id=[IO.Path]::GetFileNameWithoutExtension($file)
+            if($id -notin $names){continue}
+            $expected=Join-Path $market "$id\$id.uplugin"
+            if(!$AtEngine -or $file -ne $expected){$problems.Add("Duplicate plugin $file (directory target $real)")}
+        }
+        if($files.Count){continue}
+        foreach($path in [IO.Directory]::EnumerateDirectories($dir)){
+            if([IO.Path]::GetFileName($path) -notin @('.git','Intermediate','Binaries','DerivedDataCache','Saved','node_modules')){$todo.Push($path)}
+        }
+    }
+}
+if($CheckBuild){$buildId=(Get-Content -Raw -LiteralPath "$engine\Binaries\Win64\UnrealEditor.modules"|ConvertFrom-Json).BuildId}
+foreach($name in $names){
+    $dir=Join-Path $market $name
+    $plugin=Get-Item -LiteralPath "$dir\$name.uplugin"
+    $descriptor=Get-Content -LiteralPath $plugin.FullName -Raw|ConvertFrom-Json
+    if($plugin.LinkType -or $plugin.Directory.LinkType -or $descriptor.EnabledByDefault -ne $false){$problems.Add("Check location and default enablement of $name")}
+    if($name -eq 'DreamComputeShader'){
+        foreach($module in 'DreamComputeShader','DreamComputeShaderEditor','DreamComputeShaderExamples'){
+            if($module -notin $descriptor.Modules.Name){$problems.Add("Missing $module in $name")}
+        }
+    }
+    if($CheckBuild){
+        $manifest=Get-Content -LiteralPath "$dir\Binaries\Win64\UnrealEditor.modules" -Raw|ConvertFrom-Json
+        if(!$buildId -or $manifest.BuildId -ne $buildId){$problems.Add("Wrong BuildId in $dir")}
+        foreach($module in $descriptor.Modules.Name){
+            $dll=$manifest.Modules.$module
+            if(!$dll -or !(Test-Path -LiteralPath "$dir\Binaries\Win64\$dll" -PathType Leaf)){$problems.Add("Missing DLL for $module")}
+        }
+    }
+    Write-Output "$name $($descriptor.VersionName) $dir"
+}
+Test-PluginTree "$engine\Plugins" $true
+foreach($project in $ProjectRoot){
+    if(!(Test-Path -LiteralPath $project)){Write-Warning "Absent project $project";continue}
+    Test-PluginTree (Join-Path $project 'Plugins') $false
+    foreach($file in Get-ChildItem -LiteralPath $project -File -Filter '*.uproject'){
+        $data=Get-Content -Raw -LiteralPath $file.FullName |ConvertFrom-Json
+        foreach($extra in $data.AdditionalPluginDirectories){
+            $external=[IO.Path]::GetFullPath($extra,$file.DirectoryName)
+            if($external -ne $market){Test-PluginTree $external $false}
+        }
+    }
+}
+foreach($log in $EditorLog){
+    $lines=Get-Content -LiteralPath $log
+    foreach($name in $names){
+        $expected=(Join-Path $market "$name\Binaries\Win64\UnrealEditor-$name.dll").Replace('\','/')
+        $matchesForModule=@($lines|Where-Object {$_ -like "*InternalLoadLibrary: '$name' (*"})
+        if(!$matchesForModule.Count -or ($matchesForModule|Where-Object {!$_.Replace('\','/').Contains($expected)})){$problems.Add("Expected $expected in $log")}
+    }
+}
+if($problems.Count){throw ($problems -join [Environment]::NewLine)}
+Write-Output "Shared DCS check passed ($($ProjectRoot.Count) project roots requested)."

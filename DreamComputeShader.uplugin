@@ -5,7 +5,7 @@
   "FriendlyName": "Dream Compute Shader",
   "Description": "Text-authored GPU compute pipelines, persistent scene outputs and editable terrain.",
   "Category": "Editor",
-  "EnabledByDefault": true,
+  "EnabledByDefault": false,
   "CanContainContent": true,
   "Plugins": [
     {

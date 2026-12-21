@@ -1,5 +1,6 @@
 """Extract measured per-frame times from UE boot CSVs. Run after ProfileCistern.ps1."""
 import csv
+import os
 import itertools
 import math
 import re
@@ -7,7 +8,7 @@ import statistics
 import sys
 from pathlib import Path
 
-work = Path(__file__).resolve().parents[3] / "Saved" / "Validation" / "Cistern"
+work = Path(os.environ.get("DCS_DEMO_ROOT", "X:/MyUnreal/DreamComputeShader")) / "Saved" / "Validation" / "Cistern"
 engine = Path(sys.argv[1] if len(sys.argv) > 1 else "X:/UnrealEngine")
 csv.field_size_limit(8 * 1024 * 1024)
 keys = ["FrameTime", "GameThreadTime", "RenderThreadTime", "GPUTime", "RHIThreadTime"]

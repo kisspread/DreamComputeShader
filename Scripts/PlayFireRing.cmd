@@ -1,6 +1,7 @@
 @echo off
 setlocal
-for %%I in ("%~dp0..\..\..\DreamGroundDemo.uproject") do set "DEMO=%%~fI"
+if not defined DCS_DEMO_ROOT set "DCS_DEMO_ROOT=X:\MyUnreal\DreamComputeShader"
+for %%I in ("%DCS_DEMO_ROOT%\DreamGroundDemo.uproject") do set "DEMO=%%~fI"
 set "UE=X:\UnrealEngine\Engine\Binaries\Win64\UnrealEditor.exe"
 if not exist "%DEMO%" exit /b 1
 if not exist "%UE%" exit /b 1

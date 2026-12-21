@@ -1,7 +1,7 @@
 # Sample four fixed-time scenarios in one DX12 game process without screenshot I/O.
 param([string]$EngineRoot='X:\UnrealEngine', [switch]$Dense, [switch]$NoSecondary)
 $ErrorActionPreference='Stop'
-$Root=(Resolve-Path "$PSScriptRoot\..\..\..").Path
+$Root=if ($env:DCS_DEMO_ROOT) { (Resolve-Path -LiteralPath $env:DCS_DEMO_ROOT).Path } else { 'X:\MyUnreal\DreamComputeShader' }
 $Project=(Resolve-Path "$Root\DreamGroundDemo.uproject").Path
 $Editor=Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 $Out=Join-Path $Root 'Saved\Validation\Tide'

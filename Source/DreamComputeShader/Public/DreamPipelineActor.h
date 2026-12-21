@@ -17,12 +17,12 @@ USTRUCT(BlueprintType)
 struct FDreamSceneEventPacket
 {
     GENERATED_BODY()
-    UPROPERTY(BlueprintReadOnly) FName Channel;
-    UPROPERTY(BlueprintReadOnly) int32 Count = 0;
-    UPROPERTY(BlueprintReadOnly) int64 AvailableCount = 0;
-    UPROPERTY(BlueprintReadOnly) int32 Stride = 0;
-    UPROPERTY(BlueprintReadOnly) FString Error;
-    UPROPERTY(BlueprintReadOnly) TArray<uint8> Bytes;
+    UPROPERTY(BlueprintReadOnly, Category="Dream Pipeline|Events") FName Channel;
+    UPROPERTY(BlueprintReadOnly, Category="Dream Pipeline|Events") int32 Count = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Dream Pipeline|Events") int64 AvailableCount = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Dream Pipeline|Events") int32 Stride = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Dream Pipeline|Events") FString Error;
+    UPROPERTY(BlueprintReadOnly, Category="Dream Pipeline|Events") TArray<uint8> Bytes;
 };
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDreamSceneEventReceived, const FDreamSceneEventPacket&, Packet);
 
