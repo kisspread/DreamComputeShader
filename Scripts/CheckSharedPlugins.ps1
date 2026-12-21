@@ -18,6 +18,11 @@ $engine=Join-Path $EngineRoot 'Engine'
 $market=Join-Path $engine 'Plugins\Marketplace'
 $names=@('DreamComputeShader','Compushady') + $AdditionalPlugins
 $problems=[Collections.Generic.List[string]]::new()
+function Get-SharedPluginDirectory([string]$PluginName) {
+    # UnrealBridge is checked out with its upstream Python client and tools.
+    if ($PluginName -eq 'UnrealBridge') { return (Join-Path $market 'UnrealBridge\Plugin\UnrealBridge') }
+    return (Join-Path $market $PluginName)
+}
 function Test-PluginTree([string]$Base,[bool]$AtEngine) {
     if(!(Test-Path -LiteralPath $Base -PathType Container)){return}
     $todo=[Collections.Generic.Stack[string]]::new()
@@ -36,7 +41,7 @@ function Test-PluginTree([string]$Base,[bool]$AtEngine) {
         foreach($file in $files){
             $id=[IO.Path]::GetFileNameWithoutExtension($file)
             if($id -notin $names){continue}
-            $expected=Join-Path $market "$id\$id.uplugin"
+            $expected=Join-Path (Get-SharedPluginDirectory $id) "$id.uplugin"
             if(!$AtEngine -or $file -ne $expected){$problems.Add("Duplicate plugin $file (directory target $real)")}
         }
         if($files.Count){continue}
@@ -47,7 +52,7 @@ function Test-PluginTree([string]$Base,[bool]$AtEngine) {
 }
 if($CheckBuild){$buildId=(Get-Content -Raw -LiteralPath "$engine\Binaries\Win64\UnrealEditor.modules"|ConvertFrom-Json).BuildId}
 foreach($name in $names){
-    $dir=Join-Path $market $name
+    $dir=Get-SharedPluginDirectory $name
     $plugin=Get-Item -LiteralPath "$dir\$name.uplugin"
     $descriptor=Get-Content -LiteralPath $plugin.FullName -Raw|ConvertFrom-Json
     if($plugin.LinkType -or $plugin.Directory.LinkType -or $descriptor.EnabledByDefault -ne $false){$problems.Add("Check location and default enablement of $name")}
@@ -81,7 +86,7 @@ foreach($project in $ProjectRoot){
 foreach($log in $EditorLog){
     $lines=Get-Content -LiteralPath $log
     foreach($name in $names){
-        $expected=(Join-Path $market "$name\Binaries\Win64\UnrealEditor-$name.dll").Replace('\','/')
+        $expected=(Join-Path (Get-SharedPluginDirectory $name) "Binaries\Win64\UnrealEditor-$name.dll").Replace('\','/')
         $matchesForModule=@($lines|Where-Object {$_ -like "*InternalLoadLibrary: '$name' (*"})
         if(!$matchesForModule.Count -or ($matchesForModule|Where-Object {!$_.Replace('\','/').Contains($expected)})){$problems.Add("Expected $expected in $log")}
     }
