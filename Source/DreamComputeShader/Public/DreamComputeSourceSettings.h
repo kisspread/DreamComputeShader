@@ -16,7 +16,7 @@ public:
     UPROPERTY(Config, EditAnywhere, Category="Source", meta=(RelativeToGameDir))
     FDirectoryPath SourceDirectory;
 
-    /** Watch .dcs files and their external kernels in the editor only. */
+    /** Watch .dcomp files and their external kernels in the editor only. */
     UPROPERTY(Config, EditAnywhere, Category="Source")
     bool bAutoReload = true;
 

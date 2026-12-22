@@ -1,6 +1,6 @@
 # Cloud Surfing
 
-`CloudSurfing.dcs` 在 Win64 D3D12 上调度大气查找表和逐像素体积云光线步进。它使用 Lumaris 的 Cloud Surfing 经典云层和卷云，沿太阳方向采样体积密度，计算多阶散射，并将云的散射与透射率写入一张纹理。源版本为 `3a86fb12e9c078fe390b53e751409460f8a959d6`。[上游源码](https://github.com/Aureliengmz/cloud-surfing/tree/3a86fb12e9c078fe390b53e751409460f8a959d6) · [MIT 许可](LICENSE.CloudSurfing.txt)
+`CloudSurfing.dcomp` 在 Win64 D3D12 上调度大气查找表和逐像素体积云光线步进。它使用 Lumaris 的 Cloud Surfing 经典云层和卷云，沿太阳方向采样体积密度，计算多阶散射，并将云的散射与透射率写入一张纹理。源版本为 `3a86fb12e9c078fe390b53e751409460f8a959d6`。[上游源码](https://github.com/Aureliengmz/cloud-surfing/tree/3a86fb12e9c078fe390b53e751409460f8a959d6) · [MIT 许可](LICENSE.CloudSurfing.txt)
 
 ## 纹理输入
 
@@ -17,7 +17,7 @@ CloudDrift 实验在 `/Game/CloudDrift` 提供下列纹理。继续使用这组�
 
 ## 宿主调用
 
-用 `FDreamPipelineGPU::LoadFile` 加载 `CloudSurfing.dcs`。每次提交时，通过 `ExternalInputTextures` 绑定 `Weather`，通过 `ExternalVolumeTextures` 绑定 `Shape`、`Worley`、`Detail`。通过 `ExternalTextures` 绑定五张同尺寸、带 UAV 的线性 Render Target。
+用 `FDreamPipelineGPU::LoadFile` 加载 `CloudSurfing.dcomp`。每次提交时，通过 `ExternalInputTextures` 绑定 `Weather`，通过 `ExternalVolumeTextures` 绑定 `Shape`、`Worley`、`Detail`。通过 `ExternalTextures` 绑定五张同尺寸、带 UAV 的线性 Render Target。
 
 | 名称 | 格式 | 内容 |
 | --- | --- | --- |

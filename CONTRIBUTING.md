@@ -2,7 +2,7 @@
 
 [简体中文](CONTRIBUTING.zh-CN.md)
 
-For a feature or change in syntax, open a proposal first. Include a small .dcs example, the intended execution model, the relationship to existing Dream tools and the migration cost. A focused fix or a documentation correction can go directly to review.
+For a feature or change in syntax, open a proposal first. Include a small .dcomp example, the intended execution model, the relationship to existing Dream tools and the migration cost. A focused fix or a documentation correction can go directly to review.
 
 ## Before review
 

@@ -33,7 +33,7 @@ bool FDreamClampAndWrap::RunTest(const FString&)
     })DCS");
     FString Error;
     FDreamPipelinePlan Plan;
-    if (!DreamPipelineLanguage::CompileText(TEXT("Samplers.dcs"), Source, Plan, Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("Samplers.dcomp"), Source, Plan, Error))
     {
         AddError(Error);
         return false;

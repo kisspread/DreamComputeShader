@@ -173,7 +173,7 @@ public:
                 ]
             ]
         ];
-        Refresh(TEXT("Plugin.DreamComputeShader:Basics/Ripple.dcs"));
+        Refresh(TEXT("Plugin.DreamComputeShader:Basics/Ripple.dcomp"));
     }
 
     void Refresh(FString Preferred)
@@ -192,7 +192,7 @@ public:
                 {
                     if (Files.IsSymlink(Path)) return true;
                     if (bDir) Stack.Add(Path);
-                    else if (FPaths::GetExtension(Path).Equals(TEXT("dcs"),ESearchCase::IgnoreCase))
+                    else if (FPaths::GetExtension(Path).Equals(::DreamCompute::Sources::PipelineExtension, ESearchCase::IgnoreCase))
                     {
                         FString Alias=FPaths::ConvertRelativePathToFull(Path);
                         if (Root.Prefix.IsEmpty()) Alias.RemoveFromStart(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()));
@@ -213,7 +213,7 @@ public:
             if (bSame) Execute(TEXT("dump"));
         }
         else if (Options.Num()) Selector->SetSelectedItem(Options[0]);
-        else { Active.Reset();Message->SetText(LOCTEXT("Empty","No .dcs sources in enabled roots.")); }
+        else { Active.Reset();Message->SetText(LOCTEXT("Empty","No .dcomp sources in enabled roots.")); }
     }
 
     bool Execute(const FString& Verb)
@@ -373,9 +373,9 @@ private:
         const FString Name=FPaths::GetBaseFilename(File);
         for (int32 Index=1;Index<=1000;++Index)
         {
-            const FString Target=ProjectRoot/FString::Printf(TEXT("%s_%02d.dcs"),*Name,Index);
+            const FString Target=ProjectRoot/FString::Printf(TEXT("%s_%02d.%s"),*Name,Index,::DreamCompute::Sources::PipelineExtension);
             if (FPaths::FileExists(Target)) continue;
-            if (::DreamCompute::Sources::IsAllowedFile(Target,ProjectRoot,TEXT("dcs")) &&
+            if (::DreamCompute::Sources::IsAllowedFile(Target,ProjectRoot,::DreamCompute::Sources::PipelineExtension) &&
                 FFileHelper::SaveStringToFile(Source,*Target,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
                     &IFileManager::Get(),FILEWRITE_NoReplaceExisting))
             {
@@ -398,14 +398,14 @@ void Register()
 {
     FGlobalTabmanager::Get()->RegisterNomadTabSpawner(TabName,FOnSpawnTab::CreateStatic(&Spawn))
         .SetDisplayName(LOCTEXT("MenuTitle","Dream Compute"))
-        .SetTooltipText(LOCTEXT("MenuTooltip","Inspect .dcs plans and GPU results"))
+        .SetTooltipText(LOCTEXT("MenuTooltip","Inspect .dcomp plans and GPU results"))
         .SetGroup(WorkspaceMenu::GetMenuStructure().GetToolsCategory())
         .SetIcon(FSlateIcon(FAppStyle::GetAppStyleSetName(),"ClassIcon.TextureRenderTarget2D"));
     StartupHandle=UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateLambda([]()
     {
         FToolMenuOwnerScoped Owner(TabName);
         auto& Section=UToolMenus::Get()->ExtendMenu(TEXT("LevelEditor.MainMenu.Tools"))->FindOrAddSection(TEXT("DreamCompute"));
-        Section.AddMenuEntry(TabName,LOCTEXT("MenuTitle","Dream Compute"),LOCTEXT("MenuTooltip","Inspect .dcs plans and GPU results"),
+        Section.AddMenuEntry(TabName,LOCTEXT("MenuTitle","Dream Compute"),LOCTEXT("MenuTooltip","Inspect .dcomp plans and GPU results"),
             FSlateIcon(FAppStyle::GetAppStyleSetName(),"ClassIcon.TextureRenderTarget2D"),
             FUIAction(FExecuteAction::CreateLambda([](){FGlobalTabmanager::Get()->TryInvokeTab(TabName);})));
     }));
@@ -434,7 +434,7 @@ bool FDreamComputeInspectorTest::RunTest(const FString&)
     const auto Tab=FGlobalTabmanager::Get()->TryInvokeTab(TabName);
     if (!Tab.IsValid()) { AddError(TEXT("Dream Compute tab did not open"));return false; }
     const auto Inspector=StaticCastSharedRef<SComputeInspector>(Tab->GetContent());
-    Inspector->Refresh(TEXT("Plugin.DreamComputeShader:Basics/Ripple.dcs"));
+    Inspector->Refresh(TEXT("Plugin.DreamComputeShader:Basics/Ripple.dcomp"));
     for (const auto* Verb:{TEXT("check"),TEXT("dump"),TEXT("compile"),TEXT("preview"),TEXT("inspect"),TEXT("profile"),TEXT("compare")})
         TestTrue(Verb,Inspector->Execute(Verb));
     if (FParse::Param(FCommandLine::Get(), TEXT("DcsCaptureInspector")))

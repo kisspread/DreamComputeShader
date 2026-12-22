@@ -236,7 +236,7 @@ def build(replace=False):
     wall=ACTORS.spawn_actor_from_class(ue.DreamPipelineActor,V())
     wall.set_actor_label("Arch | Living masonry")
     wall.set_editor_property("run_simulation",False)
-    wall.set_editor_property("pipeline_file","plugin:ArchWorkshop.dcs")
+    wall.set_editor_property("pipeline_file","plugin:ArchWorkshop.dcomp")
     wall.set_editor_property("local_bounds_extent",V(640,130,500))
     wall.set_editor_property("material_slots",{"Stone":material})
     assert wall.reset_pipeline(),wall.get_editor_property("last_error")

@@ -49,7 +49,7 @@ int32 NextStrokeId(int32 Proposed, bool bMarketLayout)
 
 ADreamMedievalTown::ADreamMedievalTown()
 {
-    PipelineFile = TEXT("plugin:MedievalTown.dcs");
+    PipelineFile = TEXT("plugin:MedievalTown.dcomp");
     bRunSimulation = false;
     LocalBoundsExtent = FVector(5000,5000,3000);
     Strokes = MedievalTown::DemoStrokes();

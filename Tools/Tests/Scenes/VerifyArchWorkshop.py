@@ -137,7 +137,7 @@ def run():
             world=ed.get_game_world()
             if world and levels.is_in_play_in_editor():
                 walls=ue.GameplayStatics.get_all_actors_of_class(world,ue.DreamPipelineActor)
-                wall=next((a for a in walls if a.get_editor_property("pipeline_file")=="plugin:ArchWorkshop.dcs"),None)
+                wall=next((a for a in walls if a.get_editor_property("pipeline_file")=="plugin:ArchWorkshop.dcomp"),None)
                 if wall and wall.get_components_by_class(ue.DreamTriangleMeshComponent): break
             yield
         else: raise AssertionError("No live arch pipeline in PIE")

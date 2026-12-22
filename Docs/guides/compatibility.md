@@ -1,6 +1,6 @@
 # Compatibility policy
 
-The public 1.x contract includes the .dcs source spelling, the DreamComputeShader, DreamComputeShaderEditor and DreamComputeShaderExamples module names, /DreamComputeShader/ content mount, existing public includes, legacy `plugin:` form, commandlet and MCP action inputs. New features should extend these interfaces without renumbering published diagnostic codes.
+The public 1.x contract includes the .dcomp source spelling, the DreamComputeShader, DreamComputeShaderEditor and DreamComputeShaderExamples module names, /DreamComputeShader/ content mount, existing public includes, legacy `plugin:` form, commandlet and MCP action inputs. New features should extend these interfaces without renumbering published diagnostic codes.
 
 ## From 0.2
 

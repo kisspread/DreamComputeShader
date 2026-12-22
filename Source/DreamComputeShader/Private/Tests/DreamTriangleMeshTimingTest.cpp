@@ -17,7 +17,7 @@ bool FDreamTriangleMeshTimings::RunTest(const FString&)
     FDreamPipelineGPU GPU;
     FString Error;
     const auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
-    if (!Plugin || !GPU.LoadFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/ArchWorkshop.dcs"),Error))
+    if (!Plugin || !GPU.LoadFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/ArchWorkshop.dcomp"),Error))
     { AddError(Error); return false; }
     const auto& Out=GPU.GetPlan()->TriangleMeshOutputs[0];
     const int32 VertexLimit=GPU.GetPlan()->FindResource(Out.Positions)->Capacity;

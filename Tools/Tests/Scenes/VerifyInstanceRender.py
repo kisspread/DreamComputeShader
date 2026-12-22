@@ -1,4 +1,4 @@
-"""Independent raster oracle for a .dcs GPU scene output. Run with a disposable UE editor and real RHI."""
+"""Independent raster oracle for a .dcomp GPU scene output. Run with a disposable UE editor and real RHI."""
 
 import sys
 from pathlib import Path
@@ -83,7 +83,7 @@ def sample(capture, target, world):
 
 
 def main():
-    path = project / "Saved" / "Validation" / "SceneOutputOracle.dcs"
+    path = project / "Saved" / "Validation" / "SceneOutputOracle.dcomp"
     path.write_text(program, encoding="utf-8")
     world = ue.EditorLoadingAndSavingUtils.new_blank_map(False)
     actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)

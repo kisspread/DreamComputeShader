@@ -40,7 +40,7 @@ int32 UDreamPipelineCommandlet::Main(const FString& Params)
     {
         if (!FParse::Value(*Params, TEXT("Source="), Filename) || Filename.IsEmpty())
         {
-            UE_LOG(LogTemp, Error, TEXT("Usage: -run=DreamPipeline -Source=<file.dcs> [-Dump=<output.txt>]"));
+            UE_LOG(LogTemp, Error, TEXT("Usage: -run=DreamPipeline -Source=<file.dcomp> [-Dump=<output.txt>]"));
             return 2;
         }
         Call.Action = TEXT("dump");
@@ -53,7 +53,7 @@ int32 UDreamPipelineCommandlet::Main(const FString& Params)
         Result = FResult::MakeOk(TEXT("No sources."));
         TArray<FString> Files;
         for (const auto& Root : ::DreamCompute::Sources::Roots())
-            IFileManager::Get().FindFilesRecursive(Files, *Root.Directory, TEXT("*.dcs"), true, false, false);
+            IFileManager::Get().FindFilesRecursive(Files, *Root.Directory, TEXT("*.dcomp"), true, false, false);
         Files.Sort();
         int32 Failed = 0;
         Call.Action = TEXT("check");

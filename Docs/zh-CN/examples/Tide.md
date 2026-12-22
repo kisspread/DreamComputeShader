@@ -21,7 +21,7 @@
 ## 计算路径
 
 - [DreamTide.cpp](../../../Source/DreamComputeShaderExamples/Private/Tide/DreamTide.cpp) 把输入和固定时间步打包给 DCS，按 72 Hz 推进，每帧最多 4 步。短时卡顿后保留未执行的步数，逐帧追赶，最多积压半秒，防止长暂停之后无限追赶。相机、输入、暂停和场景重置由 UE 处理。主循环不将粒子从 GPU 回读到 CPU。
-- [Tide.dcs](../../../DreamSource/Compute/Tide/Tide.dcs) 分离 reset、solve、surface 和仅诊断时启用的 audit 四个触发器。每个求解步先清空网格，再做粒子到网格、散度计算、20 次 Jacobi 压力迭代、速度修正、浮艇和网格到粒子传递。每个绘制帧只重建一次体积与焦散。
+- [Tide.dcomp](../../../DreamSource/Compute/Tide/Tide.dcomp) 分离 reset、solve、surface 和仅诊断时启用的 audit 四个触发器。每个求解步先清空网格，再做粒子到网格、散度计算、20 次 Jacobi 压力迭代、速度修正、浮艇和网格到粒子传递。每个绘制帧只重建一次体积与焦散。
 - [Tide.hlsl](../../../DreamSource/Compute/Tide/Tide.hlsl) 使用 204,800 个固定数量的三维粒子和 80 × 40 × 40 的同位网格，质量、动量通过固定点原子加法累积。流体用混合 FLIP/PIC 更新，稀疏的飞溅粒子在重力下运动。碰撞、近表面速度及螺旋桨影响粒子含气量，泡沫随粒子移动并衰减。含气量用于驱动独立白水的发射。
 - 体积重建将粒子投到 160 × 80 × 80 的密度场，滤波后把 80 层数据打包到 1600 × 640 纹理。焦散根据局部密度梯度折射入射光，再把能量累积到 480 × 240 池底纹理。这是单方向、单次折射近似，悬空水幕会优先使用最上层表面。
 - [Lens.hlsl](../../../DreamSource/Compute/Tide/Lens.hlsl) 在 UE 材质中沿相机射线遍历密度场，定位空气与水的界面。计算菲涅耳反射、折射、全内反射、按光程吸收、水中泡沫和喷雾，最多追踪三段路径。水箱、立柱、浮艇与摄影棚按解析几何求交。启动脚本在本进程中启用 FXAA，减少这类材质里高速水花的时间累积残影。
@@ -54,7 +54,7 @@ pwsh -File Tools/Performance/ProfileTide.ps1 -NoSecondary
 - [VerifyTideGPU.ps1](../../../Tools/Performance/VerifyTideGPU.ps1) 对每种模式运行四个场景，每 36 个模拟步异步读取一条 64 字节报告。比较所有主粒子的位置、速度、含气量的 32 位汇总校验值和湿单元数量，检查越界、非有限值、三种状态及其转换。校验值相同不代表逐字节证明。正常运行不请求诊断数据。
 - [MeasureTideFrames.ps1](../../../Tools/Performance/MeasureTideFrames.ps1) 使用离屏、正常时间、无垂直同步的 1440p 游戏进程。Paced 和 Unpaced 均不锁帧，Target120 只改变帧率上限。[SummarizeTide.py](../../../Tools/Performance/SummarizeTide.py) 对齐引擎日志和帧记录，剔除首轮预热和末尾不完整的巡航。若高端 GPU 在采集帧数内未跑完两轮，增大 `-Frames`。脚本输出逐帧记录、汇总和原始 UE CSV 的路径日志。
 
-- 编辑 Tide.hlsl 或 Tide.dcs 后重新进入播放。修改 Lens.hlsl 后，使用编辑器的 `-ExecutePythonScript` 执行 [BuildTide.py](../../../Scripts/Build/BuildTide.py)，加 `-TideMaterialsOnly` 只重建材质。省略该参数会重建带 TideGenerated 标签的关卡 Actor。
+- 编辑 Tide.hlsl 或 Tide.dcomp 后重新进入播放。修改 Lens.hlsl 后，使用编辑器的 `-ExecutePythonScript` 执行 [BuildTide.py](../../../Scripts/Build/BuildTide.py)，加 `-TideMaterialsOnly` 只重建材质。省略该参数会重建带 TideGenerated 标签的关卡 Actor。
 - [VerifyTide.py](../../../Tools/Tests/Scenes/VerifyTide.py) 在编辑器内启动 PIE，检查插件、材质、观察相机、场景切换、倾斜与暂停。这个测试检查状态，光学效果需结合关键帧查看。
 - [ProfileTide.ps1](../../../Tools/Performance/ProfileTide.ps1) 在 2560 × 1440 下按 72 Hz 固定时间步测四个场景。记录 GPU 整帧、求解以及重建和焦散。逐像素光学材质在整帧中，未计入重建。采样有干扰，基准步长也不等于真实帧率。
 - 测试结果保留在工程的 `Saved/Validation/Tide` 下。独立游戏参数 `-TideCheck -benchmark -fps=30` 会保存关键帧，`-TideFilm -benchmark -fps=30` 会写出 780 张 PNG，普通观看无需开启。

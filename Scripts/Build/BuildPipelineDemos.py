@@ -1,4 +1,4 @@
-"""Build the two public .dcs sample levels, reopen them, and capture their actual GPU instance output.
+"""Build the two public .dcomp sample levels, reopen them, and capture their actual GPU instance output.
 
 Existing maps are preserved. Set DREAM_REBUILD_PIPELINE_DEMOS=1 only when intentionally replacing
 these generated assets. DREAM_PIPELINE_PREVIEW_ONLY=1 only opens and captures already-saved levels.
@@ -401,7 +401,7 @@ def demo_stairs(vertex, lamp, tree):
     ground = ACT.spawn_actor_from_class(u.DreamPipelineActor, V())
     ground.set_actor_label("Path | slope, steps, railings, lamps")
     ground.set_actor_location(V(), False, False)
-    ground.set_editor_property("pipeline_file", "plugin:SplineStairs.dcs")
+    ground.set_editor_property("pipeline_file", "plugin:SplineStairs.dcomp")
     stone = mat("M_PavingClay", (0.39, 0.20, 0.112))
     step = mat("M_Limestone", (0.68, 0.60, 0.43))
     rails = mat("M_PatinatedRail", (0.075, 0.108, 0.097), 0.38, 0.45)
@@ -476,7 +476,7 @@ def demo_crowd(glider):
     actor = ACT.spawn_actor_from_class(u.DreamPipelineActor, V())
     actor.set_actor_label("Crowd | persistent GPU agents")
     actor.set_actor_location(V(), False, False)
-    actor.set_editor_property("pipeline_file", "plugin:Crowd.dcs")
+    actor.set_editor_property("pipeline_file", "plugin:Crowd.dcomp")
     actor.set_editor_property(
         "mesh_slots", {"AgentMesh": glider, "Default": u.load_asset(CUBE)}
     )
@@ -542,7 +542,7 @@ def main():
     previews_only = os.environ.get("DREAM_PIPELINE_PREVIEW_ONLY") == "1"
     if not previews_only:
         if not FORCE and (A.does_asset_exist(STAIRS) or A.does_asset_exist(CROWD)):
-            raise RuntimeError("Existing .dcs demo level: refusing to overwrite")
+            raise RuntimeError("Existing .dcomp demo level: refusing to overwrite")
         vertex, lamp, tree, glider = props()
         yield from demo_stairs(vertex, lamp, tree)
         yield from demo_crowd(glider)

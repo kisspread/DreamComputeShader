@@ -2,7 +2,7 @@
 
 ![The inspector after 30 Ripple ticks](../../Images/Inspector.png)
 
-In the level editor choose **Tools → Dream Compute**. A source selection generates a static plan. Refresh rescans the project and enabled plugin roots. Open source uses the system file association. New example creates a numbered file in the configured project source directory. It accepts valid inline programs and refuses to overwrite an existing file. When copying a multi-file program yourself, keep the import paths intact.
+In the level editor choose **Tools → Dream Compute**. A source selection generates a static plan. Refresh rescans the project and enabled plugin roots. On Windows, Open source tries VS Code and then Notepad. New example creates a numbered `.dcomp` file in the configured project source directory. It accepts valid inline programs and refuses to overwrite an existing file. When copying a multi-file program yourself, keep the import paths intact.
 
 | Control | Result |
 |---|---|

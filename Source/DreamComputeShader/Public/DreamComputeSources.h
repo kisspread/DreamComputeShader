@@ -5,6 +5,9 @@
 
 namespace DreamCompute::Sources
 {
+    /** Pipeline source suffix, without the dot. Imported HLSL files use their own extension. */
+    inline constexpr TCHAR PipelineExtension[] = TEXT("dcomp");
+
     /** Empty prefix for project sources, Plugin.Name: for a plugin. */
     struct FRoot
     {
@@ -21,7 +24,7 @@ namespace DreamCompute::Sources
     DREAMCOMPUTESHADER_API void OpenExternalEditor(const FString& File);
 #endif
 
-    /** Remote requests can only read .dcs from registered source roots. */
+    /** Remote requests can only read .dcomp from registered source roots. */
     DREAMCOMPUTESHADER_API bool ResolveRequest(const FString& Source, FString& File, FString& Root);
     DREAMCOMPUTESHADER_API bool IsAllowedFile(const FString& File, const FString& Root, const TCHAR* Extension);
     DREAMCOMPUTESHADER_API FString DisplayName(const FString& File);

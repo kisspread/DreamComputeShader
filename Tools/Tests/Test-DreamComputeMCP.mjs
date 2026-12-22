@@ -39,7 +39,7 @@ const transport = new StdioClientTransport({
 let started=false;
 let log = '';
 transport.stderr?.on('data', b=>{log+=String(b);process.stderr.write(b);});
-const file='plugin:Basics/Hello.dcs';
+const file='plugin:Basics/Hello.dcomp';
 async function call(name,action,args={},expectOK=true){
     const answer=await client.callTool({name,arguments:{action,args}}, {timeout:360_000});
     const result=answer.structuredContent;
@@ -76,7 +76,7 @@ try{
     assert.equal((await dcs('lookup',{file,name:'Values'})).data.resources[0].capacity,65);
     assert((await dcs('lookup',{name:'DCS3004'})).text.includes('DCS3004'));
     await dcs('diagnostics',{file});
-    const blocked=await dcs('check',{file:'../outside.dcs'},false);
+    const blocked=await dcs('check',{file:'../outside.dcomp'},false);
     assert(blocked.diagnostics.some(d=>d.code==='DCS9002'));
     const discPath=path.join(root,'Saved/DreamMCP/compute.json');
     const discovery=JSON.parse((await fs.readFile(discPath,'utf8')).replace(/^\uFEFF/,''));
@@ -104,11 +104,11 @@ try{
             assert.deepEqual(check.data.values,[[122],[124],[126],[128]]);
             const compare=await dcs('compare',{file});
             assert.equal(compare.data.equal,true);
-            const image=await dcs('preview',{file:'plugin:Basics/Ripple.dcs',steps:30});
+            const image=await dcs('preview',{file:'plugin:Basics/Ripple.dcomp',steps:30});
             assert.equal(image.data.width,256);
             const png=await readPreview(image);
             console.log('image',image.artifacts[0].path,png.length);
-            const sample={file:'plugin:Basics/Ripple.dcs',session:'dcs-smoke'};
+            const sample={file:'plugin:Basics/Ripple.dcomp',session:'dcs-smoke'};
             const before=await dcs('reset',sample);
             assert.equal(before.data.ticks,0);
             const next=await dcs('step',{...sample,steps:5,count:1});
@@ -116,13 +116,13 @@ try{
             const same=await dcs('inspect',{...sample,count:1});
             assert.equal(next.data.digest,same.data.digest);
             await dcs('inspect',{file,session:sample.session},false);
-            const profile=await dcs('profile',{file:'plugin:Basics/Ripple.dcs',steps:64});
+            const profile=await dcs('profile',{file:'plugin:Basics/Ripple.dcomp',steps:64});
             console.log('timing',JSON.stringify(profile.data));
             assert(profile.data.gpuTimestampAvailable && profile.data.gpuMs>0);
-            const plotted=await dcs('preview',{file:'plugin:Crowd.dcs',resource:'Instances',steps:12});
+            const plotted=await dcs('preview',{file:'plugin:Crowd.dcomp',resource:'Instances',steps:12});
             await readPreview(plotted);
             console.log('instances',plotted.artifacts[0].path);
-            await dcs('step',{file:'plugin:Ground.dcs'},false);
+            await dcs('step',{file:'plugin:Ground.dcomp'},false);
         }
     }
 

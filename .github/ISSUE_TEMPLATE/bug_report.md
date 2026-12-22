@@ -7,7 +7,7 @@ labels: bug
 
 ## Reproduction
 
-Include the smallest .dcs and any imported HLSL you can share. State the event, input sizes, expected and observed results.
+Include the smallest .dcomp and any imported HLSL you can share. State the event, input sizes, expected and observed results.
 
 ## Environment
 

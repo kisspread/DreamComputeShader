@@ -18,7 +18,7 @@
 
 ## 修改管线
 
-[管线](../../../DreamSource/Compute/TorchFlow/TorchFlow.dcs) 每次 tick 执行一次 256×320 的模拟。中点回溯平流、热源与涡量约束、散度、12 次 Jacobi、投影共 16 个 pass，每个 pass 派发 32×40×N 组，每组 8×8×1 线程，N 为本批的火把数量。宿主以 60 Hz 固定步长累计，必要时通过 ExecuteBatch 一次补最多 4 步。`repeat(6)` 展开为 12 道压力计算。每层独立保存 Flow 和 Pressure。
+[管线](../../../DreamSource/Compute/TorchFlow/TorchFlow.dcomp) 每次 tick 执行一次 256×320 的模拟。中点回溯平流、热源与涡量约束、散度、12 次 Jacobi、投影共 16 个 pass，每个 pass 派发 32×40×N 组，每组 8×8×1 线程，N 为本批的火把数量。宿主以 60 Hz 固定步长累计，必要时通过 ExecuteBatch 一次补最多 4 步。`repeat(6)` 展开为 12 道压力计算。每层独立保存 Flow 和 Pressure。
 
 - [TorchFlow.hlsl](../../../DreamSource/Compute/TorchFlow/TorchFlow.hlsl) 使用完整外部入口。DreamGlobals 的 c0、c1 为派发信息。Wicks 每层一个 float4，按顺序传入时钟、时间步和火芯横纵速度。平流使用 DcsLinearClamp。调整 ForceCS 中的浮力、冷却或涡量系数，保存并按 H。编辑器视口可选中 DreamFluidTorch 点击 Reload DCS。成功后沿用 Flow，重建内部压力历史。编译失败保留上次能运行的程序，查看 Last Pipeline Error 或 Output Log。
 - [宿主](../../../Source/DreamComputeShaderExamples/Private/Fire/DreamTorchFlowDCS.cpp) 将 UE 的 RGBA16F Render Target 数组 绑定到 Flow，四通道分别为水平速度、上升速度、热量和烟量。Pressure 为 DCS 管理的 R32F 持久纹理。每支持久纹理约 0.9375 MiB，另有临时资源。火焰材质直接采样 Flow，不需要逐帧读回 CPU。

@@ -40,7 +40,7 @@ void ADreamRiverEmitter::OnConstruction(const FTransform& T)
 }
 ADreamWatershed::ADreamWatershed()
 {
-    PipelineFile=TEXT("plugin:Watershed.dcs");
+    PipelineFile=TEXT("plugin:Watershed.dcomp");
     GridSize=FIntPoint(WatershedColumns,WatershedRows); CellSize=WatershedCellSpacing; DisplacementBounds=1100;
     Parameters.Add(TEXT("SourceAU"),(-1570.+1910.)/3820.); Parameters.Add(TEXT("SourceAV"),(-270.+1270.)/2540.);
     Parameters.Add(TEXT("SourceBU"),(-760.+1910.)/3820.); Parameters.Add(TEXT("SourceBV"),(750.+1270.)/2540.);
@@ -166,7 +166,7 @@ bool ADreamWatershed::UpdateEmitters(const FDreamPipelinePlan& Plan,FDreamPipeli
         Data.Add(FVector4f(P.X/WatershedCellSpacing+95.5,P.Y/WatershedCellSpacing+63.5,Radius/WatershedCellSpacing,Source->bControlLevel?P.Z:Source->RateCmPerSecond));
         Data.Add(FVector4f(Source->bControlLevel?1:0,0,0,0));
     }
-    if (Data.Num()>Resource->Capacity) {Error=TEXT("Placed source records exceed Watershed.dcs capacity.");return false;}
+    if (Data.Num()>Resource->Capacity) {Error=TEXT("Placed source records exceed Watershed.dcomp capacity.");return false;}
     I.Scalars.Add(TEXT("EmitterCount"),Data.Num()/2);Parameters.Add(TEXT("EmitterCount"),Data.Num()/2);
     if (!Force && Data==UploadedEmitters) return true;
     if (!Data.IsEmpty())

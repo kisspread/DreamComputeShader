@@ -154,7 +154,7 @@ def main():
             world = editor.get_game_world()
             if world and levels.is_in_play_in_editor():
                 actors = ue.GameplayStatics.get_all_actors_of_class(world, ue.DreamPipelineActor)
-                found = next((a for a in actors if a.get_editor_property("pipeline_file").endswith("ShallowBasin.dcs")), None)
+                found = next((a for a in actors if a.get_editor_property("pipeline_file").endswith("ShallowBasin.dcomp")), None)
                 if found and found.get_editor_property("displacement_map"):
                     break
             yield

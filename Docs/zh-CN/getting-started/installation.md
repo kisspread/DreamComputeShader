@@ -12,13 +12,13 @@
 
 ## 第一个程序
 
-1. 在工具菜单打开 Dream Compute，选择 `Plugin.DreamComputeShader:Basics/Hello.dcs`。
+1. 在工具菜单打开 Dream Compute，选择 `Plugin.DreamComputeShader:Basics/Hello.dcomp`。
 2. 点击 Plan，找到一个 65 项的 float 缓冲区和一个 32 线程的内核。第三组只有一个有效元素。
 3. 点击 Compile HLSL，再点击 Inspect。前几个数值应为 0、2、4、6。
-4. 选择 `Basics/Ripple.dcs`，点击 Preview 查看 30 步的波纹。点击 New example 创建一份属于工程的管线，修改颜色后再次预览。
+4. 选择 `Basics/Ripple.dcomp`，点击 Preview 查看 30 步的波纹。点击 New example 创建一份属于工程的管线，修改颜色后再次预览。
 
 ## 源码位置
 
-项目设置中的 Dream Source → Compute 管理目录、自动重载和本机 MCP 开关。缺省目录是 `DreamSource/Compute/`。启用的插件也可以在自己的同名目录提供管线。输入 `Plugin.DreamSimulation:Verdant/Verdant.dcs` 可以指定提供方。旧的 `plugin:Crowd.dcs` 指向 DCS 自带的 Crowd。
+项目设置中的 Dream Source → Compute 管理目录、自动重载和本机 MCP 开关。缺省目录是 `DreamSource/Compute/`。启用的插件也可以在自己的同名目录提供管线。输入 `Plugin.DreamSimulation:Verdant/Verdant.dcomp` 可以指定提供方。旧的 `plugin:Crowd.dcomp` 指向 DCS 自带的 Crowd。
 
-`.dcs` 和外部 HLSL 应一起进入版本管理。`Saved/DreamMCP` 中含本机发现信息和令牌，不要提交。旧版的 DCS 管线位置和内容挂载名仍然兼容，详见[迁移说明](../../guides/compatibility.md)。
+`.dcomp` 和外部 HLSL 应一起进入版本管理。`Saved/DreamMCP` 中含本机发现信息和令牌，不要提交。旧版的 DCS 管线位置和内容挂载名仍然兼容，详见[迁移说明](../../guides/compatibility.md)。

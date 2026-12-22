@@ -51,7 +51,7 @@ bool FDreamHalfTextureStorage::RunTest(const FString&)
     Tick.Trigger = TEXT("tick");
     FString Error;
     TArray<uint8> Bytes;
-    if (!DreamPipelineLanguage::CompileText(TEXT("HalfStorage.dcs"), Source, Plan, Error) ||
+    if (!DreamPipelineLanguage::CompileText(TEXT("HalfStorage.dcomp"), Source, Plan, Error) ||
         !GPU.LoadPlan(Plan, Error) || !GPU.Execute(Tick, Error) || !GPU.SnapshotSync(TEXT("Results"), Bytes, Error))
     {
         AddError(Error);
@@ -123,7 +123,7 @@ bool FDreamTextureArrayHistory::RunTest(const FString&)
     FDreamPipelinePlan Plan;
     FDreamPipelineGPU GPU;
     FString Error;
-    if (!DreamPipelineLanguage::CompileText(TEXT("LayerHistory.dcs"), Source, Plan, Error) || !GPU.LoadPlan(Plan, Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("LayerHistory.dcomp"), Source, Plan, Error) || !GPU.LoadPlan(Plan, Error))
     {
         AddError(Error);
         return false;

@@ -5,8 +5,8 @@ Separate first-load compilation, steady simulation, rendering and readback. A si
 ## Core probes
 
 ```powershell
-./.skill/dcs.ps1 profile plugin:Basics/Ripple.dcs -Project $project -Steps 64 -Json
-./.skill/dcs.ps1 compare plugin:Basics/Hello.dcs -Project $project -Json
+./.skill/dcs.ps1 profile plugin:Basics/Ripple.dcomp -Project $project -Steps 64 -Json
+./.skill/dcs.ps1 compare plugin:Basics/Hello.dcomp -Project $project -Json
 ```
 
 The timer places RHI timestamps around the tick batch when supported. cpuSubmitMs covers submission on the calling thread. elapsedMs includes waiting for completion. gpuMs includes queue gaps between timestamps. No compilation, image encoding or numerical readback is inside that interval. resourceBytes is a sum over declarations. Alignment, copies, allocations by the driver, material work and GPU Scene can increase actual use.

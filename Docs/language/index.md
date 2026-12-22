@@ -1,4 +1,4 @@
-# The .dcs language
+# The .dcomp language
 
 One unit produces a validated plan. Each execution receives a trigger, parameters, optional uploads and named resources. The same program can back several independent states.
 
@@ -37,4 +37,4 @@ Textures accept fixed dimensions. External textures must be bound by a host. `te
 
 A pass names a kernel, a domain and a complete port mapping. Domains include one, fixed, elements, groups, range and rect. Range and rect receive a host-provided dirty domain. elements(counter) selects a bounded item count and groups(counter) selects a bounded group count. The two have different thread semantics. Each trigger runs its selected passes in declaration order. Inline kernels cannot assume neighboring threads participate.
 
-Use [Crowd](../../DreamSource/Compute/Crowd.dcs) to see a counter, events and instance output, [ArchWorkshop](../../DreamSource/Compute/ArchWorkshop.dcs) for indexed triangles and [SplineStairs](../../DreamSource/Compute/SplineStairs.dcs) for dirty ranges. Use [the Chinese reference](../PipelineLanguage.md) for additional binding examples.
+Use [Crowd](../../DreamSource/Compute/Crowd.dcomp) to see a counter, events and instance output, [ArchWorkshop](../../DreamSource/Compute/ArchWorkshop.dcomp) for indexed triangles and [SplineStairs](../../DreamSource/Compute/SplineStairs.dcomp) for dirty ranges. Use [the Chinese reference](../PipelineLanguage.md) for additional binding examples.

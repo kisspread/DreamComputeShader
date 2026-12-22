@@ -16,20 +16,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSourcePathsTest, "DreamComputeShader.Lang
 bool FDreamSourcePathsTest::RunTest(const FString&)
 {
     using namespace DreamCompute;
-    const FString Short = TEXT("plugin:Basics/Hello.dcs");
-    const FString Qualified = TEXT("Plugin.DreamComputeShader:Basics/Hello.dcs");
+    const FString Short = TEXT("plugin:Basics/Hello.dcomp");
+    const FString Qualified = TEXT("Plugin.DreamComputeShader:Basics/Hello.dcomp");
     const FString Unit = Sources::Resolve(Short);
     TestTrue(TEXT("File exists"), FPaths::FileExists(Unit));
     TestEqual(TEXT("Qualified path"), Sources::Resolve(Qualified), Unit);
     TestEqual(TEXT("Display path"), Sources::DisplayName(Unit), Qualified);
     const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     TestEqual(TEXT("Previous absolute paths"), Sources::Resolve(FPaths::ConvertRelativePathToFull(
-        Plugin->GetBaseDir() / TEXT("Pipelines/Crowd.dcs"))), Sources::Resolve(TEXT("plugin:Crowd.dcs")));
+        Plugin->GetBaseDir() / TEXT("Pipelines/Crowd.dcomp"))), Sources::Resolve(TEXT("plugin:Crowd.dcomp")));
     FString File, Root;
     TestTrue(TEXT("A qualified MCP path"), Sources::ResolveRequest(Qualified, File, Root));
     TestEqual(TEXT("Same path as actor"), File, Unit);
-    for (const auto& Path : {Unit, FString(TEXT("plugin:../Secret.dcs")), FString(TEXT("Config/Secret.dcs")),
-             FString(TEXT("plugin:Basics/Hello.hlsl")), FString(TEXT("plugin:Basics/Hello.dcs:alt.dcs"))})
+    for (const auto& Path : {Unit, FString(TEXT("plugin:../Secret.dcomp")), FString(TEXT("Config/Secret.dcomp")),
+             FString(TEXT("plugin:Basics/Hello.hlsl")), FString(TEXT("plugin:Basics/Hello.dcomp:alt.dcomp"))})
         TestFalse(TEXT("Refuse access outside registered pipeline paths"), Sources::ResolveRequest(Path, File, Root));
 
     TSet<int32> Seen;
@@ -43,6 +43,9 @@ bool FDreamSourcePathsTest::RunTest(const FString&)
     FDiagnostic D;
     if (!CheckFile(Short, Plan, D)) { AddError(D.Format()); return false; }
     const FString Hash = Plan.ProgramHash;
+    TestFalse(TEXT("Only pipeline units can be compiled as files"), CheckFile(TEXT("plugin:SeedCrowd.hlsl"), Plan, D));
+    TestEqual(TEXT("Wrong file type rejected before parsing"), D.Id(), FString(TEXT("DCS9002")));
+    TestEqual(TEXT("An invalid extension preserves the current plan"), Plan.ProgramHash, Hash);
     FCompileOptions Options;
     Options.RestrictedRoot = FPaths::ProjectSavedDir();
     TestFalse(TEXT("Root restriction"), CheckFile(Unit, Plan, D, Options));
@@ -58,10 +61,10 @@ bool FDreamComputeProgramCacheTest::RunTest(const FString&)
 {
     using namespace DreamCompute;
     const FString Filename = FPaths::ConvertRelativePathToFull(FPaths::ProjectIntermediateDir() /
-        (TEXT("DcsSource-") + FGuid::NewGuid().ToString() + TEXT(".dcs")));
+        (TEXT("DcsSource-") + FGuid::NewGuid().ToString() + TEXT(".dcomp")));
     ON_SCOPE_EXIT { IFileManager::Get().Delete(*Filename); };
     FString Source;
-    if (!FFileHelper::LoadFileToString(Source, *Sources::Resolve(TEXT("plugin:Basics/Hello.dcs"))) ||
+    if (!FFileHelper::LoadFileToString(Source, *Sources::Resolve(TEXT("plugin:Basics/Hello.dcomp"))) ||
         !FFileHelper::SaveStringToFile(Source, *Filename)) return false;
     const auto Program = FSourceProgram::Acquire(Filename);
     TArray<FDreamPipelineGPU> Instances;
@@ -118,7 +121,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamComputeSourceScaling, "DreamComputeShader
 bool FDreamComputeSourceScaling::RunTest(const FString&)
 {
     using namespace DreamCompute;
-    const FString File = Sources::Resolve(TEXT("plugin:Crowd.dcs"));
+    const FString File = Sources::Resolve(TEXT("plugin:Crowd.dcomp"));
     const auto Source = FSourceProgram::Acquire(File);
     FString Error;
     uint64 Revision = 0;

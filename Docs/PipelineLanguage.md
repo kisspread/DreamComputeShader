@@ -1,6 +1,6 @@
 # Dream Compute Pipeline Language
 
-`.dcs` 是 UTF-8 管线源码。一个文件定义一个 `pipeline`。宿主提供事件、输入、脏区和场景槽，编译器校验连接并生成有序执行计划，后端将计划实例化为 UE RDG pass。GPU 算法可以放在三引号正文内，也可以来自独立 HLSL 文件。普通注释只供阅读。
+`.dcomp` 是 UTF-8 管线源码。一个文件定义一个 `pipeline`。宿主提供事件、输入、脏区和场景槽，编译器校验连接并生成有序执行计划，后端将计划实例化为 UE RDG pass。GPU 算法可以放在三引号正文内，也可以来自独立 HLSL 文件。普通注释只供阅读。
 
 ## 最小例子
 
@@ -89,8 +89,8 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 - `param` 声明标量。每道 pass 都必须显式绑定内核的全部端口；参数名、Buffer 类型、纹理维度和元素类型在绑定阶段校验。
 - 内嵌正文用 `threads=(X,Y,Z);` 配置单组布局。各维度须为正整数，Win64 D3D12 每组乘积最多 1024，Z 至多 64。当前维度组合的硬件支持由实际编译后端决定。
 - 每个合法逻辑线程可以使用 `Index`、`Cell`、`Id`、`ActiveCount`。正文模式由框架生成入口和边界检查，适合逐元素计算。`readwrite` 逐格独立更新需要保持同一 pass 中各次调用负责的写入地址唯一。邻域读与写可使用不同的输入和输出步骤。
-- 完整外部入口用 `source=file("Bounds.hlsl"); entry=ReduceBoundsCS;`。路径相对 .dcs 文件所在目录，依赖文件内容也参加程序哈希。外部入口使用它自己的 `[numthreads]`，可选的 `threads=(...)` 是对编译结果的断言。完整入口自行处理边界，尤其是含组内屏障的算法。
-- 源码错误保留导入文件信息；内嵌正文的源行号传递给后端，可将编译错误定位到 .dcs 行。
+- 完整外部入口用 `source=file("Bounds.hlsl"); entry=ReduceBoundsCS;`。路径相对 .dcomp 文件所在目录，依赖文件内容也参加程序哈希。外部入口使用它自己的 `[numthreads]`，可选的 `threads=(...)` 是对编译结果的断言。完整入口自行处理边界，尤其是含组内屏障的算法。
+- 源码错误保留导入文件信息；内嵌正文的源行号传递给后端，可将编译错误定位到 .dcomp 行。
 
 ### 外部纹理资产
 
@@ -110,7 +110,7 @@ C++ 宿主可以派生 `ADreamPipelineActor`，在 `GatherSceneInputs` 填充具
 
 ## 事件、范围和状态
 
-事件体内的 `repeat(N)` 将一组 pass 按顺序在编译时展开。以 [TorchFlow](../DreamSource/Compute/TorchFlow/TorchFlow.dcs) 的压力迭代为例，每轮先写 Scratch，再写回 Pressure。
+事件体内的 `repeat(N)` 将一组 pass 按顺序在编译时展开。以 [TorchFlow](../DreamSource/Compute/TorchFlow/TorchFlow.dcomp) 的压力迭代为例，每轮先写 Scratch，再写回 Pressure。
 
 ```text
 repeat(6) {
@@ -146,12 +146,12 @@ Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定�
 ## 检查与执行计划
 
 ```powershell
-.\Scripts\dcs.ps1 dump plugin:SplineStairs.dcs
+.\Scripts\dcs.ps1 dump plugin:SplineStairs.dcomp
 ```
 
 从示例工程根目录运行。脚本根据 `.uproject` 的引擎关联调用 `DreamPipeline` commandlet，将日志和计划写入临时运行目录，成功时自动清理。指定 `-KeepLog` 保留日志，`-Json` 输出结构化结果。返回 0 表示文本和资源连接校验成功，1 表示编译诊断，2 表示参数或输出路径错误。dump 中可看到各资源的容量/步长、事件、实际端口映射、内核组尺寸、工作范围和场景输出。运行时 Shader 字节码和 RHI 接口仍需用目标设备验证。
 
-布局哈希记录跨次调用的资源格式、容量和记录字段。公式、线程组尺寸、网格槽、输出绑定的变化会更新程序哈希，并保留布局兼容的 GPU 数据。例如已有实例可以同时接入两个不同的显示输出，模拟仍从当前帧继续。程序哈希包含整份 .dcs 和引用的外部 HLSL；改变持久资源记录的含义（即使字节数相同）会改变布局哈希，调用者需要显式重建或迁移。解释失败时保留已有的执行计划。
+布局哈希记录跨次调用的资源格式、容量和记录字段。公式、线程组尺寸、网格槽、输出绑定的变化会更新程序哈希，并保留布局兼容的 GPU 数据。例如已有实例可以同时接入两个不同的显示输出，模拟仍从当前帧继续。程序哈希包含整份 .dcomp 和引用的外部 HLSL；改变持久资源记录的含义（即使字节数相同）会改变布局哈希，调用者需要显式重建或迁移。解释失败时保留已有的执行计划。
 
 ## 与 DreamShader 的关系
 

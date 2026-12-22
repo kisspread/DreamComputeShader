@@ -1,6 +1,6 @@
 ---
 name: dream-compute-create
-description: Author a project-owned GPU pipeline in DreamSource/Compute using existing .dcs declarations and UE scene bindings.
+description: Author a project-owned GPU pipeline in DreamSource/Compute using existing .dcomp declarations and UE scene bindings.
 ---
 
 # Create a pipeline

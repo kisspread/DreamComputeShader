@@ -35,7 +35,7 @@ def run():
     world=ue.EditorLoadingAndSavingUtils.new_blank_map(False)
     actors=ue.get_editor_subsystem(ue.EditorActorSubsystem)
     with tempfile.TemporaryDirectory(dir=ue.Paths.project_saved_dir()) as scratch:
-        path=Path(scratch).resolve() / "Square.dcs"
+        path=Path(scratch).resolve() / "Square.dcomp"
         path.write_text(PROGRAM,encoding="utf8")
         wall=actors.spawn_actor_from_class(ue.DreamPipelineActor,ue.Vector(),transient=True)
         rig=actors.spawn_actor_from_class(ue.SceneCapture2D,ue.Vector(0,-1000,220),transient=True)

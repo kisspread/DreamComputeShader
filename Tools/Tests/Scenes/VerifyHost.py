@@ -29,7 +29,9 @@ if "DreamSimulation" in enabled:
 waterworks = "/Game/Experiments/DreamWaterworks/L_DreamWaterworks"
 if u.EditorAssetLibrary.does_asset_exist(waterworks):
     maps.append(waterworks)
-report = {"plugins": sorted(needed), "sources": active, "game_assets": len(game), "maps": {}}
+report = {"plugins": sorted(needed), "sources": active, "game_assets": len(game), "maps": {}, "pipelines": {}}
+compute = Path(u.Paths.convert_relative_path_to_full(
+    u.PluginBlueprintLibrary.get_plugin_base_dir("DreamComputeShader"))) / "DreamSource" / "Compute"
 root = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
 if any((root / "Content").rglob("*.uasset")) or any((root / "Content").rglob("*.umap")):
     assert game, "The content browser did not see the host's /Game packages."
@@ -37,7 +39,20 @@ for name in maps:
     assert levels.load_level(name), name
     world = editor.get_editor_world()
     assert world.get_path_name().split(".")[0] == name
-    count = len(actors.get_all_level_actors())
+    current = actors.get_all_level_actors()
+    count = len(current)
+    # A level can load even if a serialized actor still points at a renamed source.
+    if name.startswith(base + "/"):
+        for actor in current:
+            if not isinstance(actor, u.DreamPipelineActor):
+                continue
+            source = str(actor.get_editor_property("pipeline_file"))
+            if not source:
+                continue
+            assert source.lower().endswith(".dcomp"), (name, actor.get_name(), source)
+            if source.startswith("plugin:"):
+                assert (compute / source.removeprefix("plugin:")).is_file(), (name, source)
+            report["pipelines"].setdefault(name, []).append(source)
     assert count > 0
     report["maps"][name] = count
     if name == waterworks:

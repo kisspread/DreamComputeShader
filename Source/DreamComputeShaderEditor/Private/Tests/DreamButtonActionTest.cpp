@@ -32,14 +32,14 @@ bool FDreamButtonActionTest::RunTest(const FString&)
     })DCS");
     FString Error;
     FDreamPipelinePlan Plan;
-    TestFalse(TEXT("Invalid hardware key produces a diagnostic"), DreamPipelineLanguage::CompileText(TEXT("keys.dcs"),
+    TestFalse(TEXT("Invalid hardware key produces a diagnostic"), DreamPipelineLanguage::CompileText(TEXT("keys.dcomp"),
         Source.Replace(TEXT("pressed(C,"), TEXT("pressed(ImaginaryKey,")), Plan, Error));
     TestTrue(TEXT("Diagnostic identifies the invalid key"), Error.Contains(TEXT("ImaginaryKey")));
-    TestFalse(TEXT("Duplicate key rejected"), DreamPipelineLanguage::CompileText(TEXT("keys.dcs"),
+    TestFalse(TEXT("Duplicate key rejected"), DreamPipelineLanguage::CompileText(TEXT("keys.dcomp"),
         Source.Replace(TEXT("pressed(C,"), TEXT("pressed(C,C,")), Plan, Error));
 
     const FString File = FPaths::ConvertRelativePathToFull(
-        FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("ButtonProbe"), TEXT(".dcs")));
+        FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("ButtonProbe"), TEXT(".dcomp")));
     if (!FFileHelper::SaveStringToFile(Source, *File)) return false;
     FRequestPlaySessionParams Request;
     Request.GlobalMapOverride = TEXT("/Engine/Maps/Entry");

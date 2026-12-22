@@ -10,7 +10,7 @@ uint32 Value(const TMap<FName,double>& Parameters,FName Name) { return uint32(Pa
 
 ADreamTownTraffic::ADreamTownTraffic()
 {
-    PipelineFile=TEXT("plugin:Villagers.dcs");
+    PipelineFile=TEXT("plugin:Villagers.dcomp");
     LocalBoundsExtent=FVector(4900,4900,1900);
 }
 

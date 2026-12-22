@@ -36,7 +36,7 @@ bool FTorchFlowDCS::Load(FString& Error, bool bReload)
     {
         const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
         if (!Plugin) { Error = TEXT("DreamComputeShader plugin missing"); return false; }
-        const FString Path = Plugin->GetBaseDir() / TEXT("DreamSource/Compute/TorchFlow/TorchFlow.dcs");
+        const FString Path = Plugin->GetBaseDir() / TEXT("DreamSource/Compute/TorchFlow/TorchFlow.dcomp");
         FDreamPipelinePlan Plan;
         if (!DreamPipelineLanguage::CompileFile(Path, Plan, Error, Layers)) return false;
         const auto* Output = Plan.FindResource(TEXT("Flow"));

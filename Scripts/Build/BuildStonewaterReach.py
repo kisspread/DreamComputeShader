@@ -524,7 +524,7 @@ def build(replace=False):
     river.set_editor_property("surface_material",water)
     river.set_editor_property("terrain_material",terrain_material())
     river.set_editor_property("grid_size",ue.IntPoint(192,128))
-    river.set_editor_property("pipeline_file","plugin:Watershed.dcs")
+    river.set_editor_property("pipeline_file","plugin:Watershed.dcomp")
     for label,tag,eye,target,fov,primary in [
         ("Rock cascade","ReachCascade",(-275,-1550,853),(-880,-240,226),44,False),
         ("Sluice and saddle","ReachGate",(1350,-1280,882),(299,17,146),47,False),

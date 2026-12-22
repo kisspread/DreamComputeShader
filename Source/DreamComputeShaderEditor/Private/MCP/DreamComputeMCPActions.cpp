@@ -77,7 +77,7 @@ FResult Failure(const FIssue& Issue, const TArray<FString>& Dependencies, bool b
 
 FResult DescribeEnvironment(const FActionCall& Call)
 {
-    FResult Result = FResult::MakeOk(TEXT("DreamComputeShader uses .dcs sources and Compushady on Win64 D3D12."));
+    FResult Result = FResult::MakeOk(TEXT("DreamComputeShader uses .dcomp sources and Compushady on Win64 D3D12."));
     Result.Data = MakeShared<FJsonObject>();
     const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if (Plugin) Result.Data->SetStringField(TEXT("version"), Plugin->GetDescriptor().VersionName);
@@ -96,7 +96,7 @@ FResult DescribeEnvironment(const FActionCall& Call)
         Roots.Add(MakeShared<FJsonValueString>(Path));
     }
     Result.Data->SetArrayField(TEXT("roots"), Roots);
-    Result.Next.Add(TEXT("Check plugin:Basics/Hello.dcs or look up a declaration."));
+    Result.Next.Add(TEXT("Check plugin:Basics/Hello.dcomp or look up a declaration."));
     return Result;
 }
 
@@ -251,7 +251,7 @@ FResult RunAction(const FActionCall& Call, bool bLocalCLI)
     FCompileOptions Options;
     if (bLocalCLI) File = Sources::Resolve(Input);
     else if (!Sources::ResolveRequest(Input, File, Options.RestrictedRoot))
-        return Failure({ECode::Path, {}, TEXT("Use DreamSource/Compute/Name.dcs or Plugin.Name:Name.dcs.")}, {}, false);
+        return Failure({ECode::Path, {}, TEXT("Use DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp.")}, {}, false);
     const double Batch = Call.GetNumber(TEXT("batch"), 1);
     if (!FMath::IsFinite(Batch) || Batch < 1 || Batch > 2048 || Batch != FMath::FloorToDouble(Batch))
         return FResult::MakeRefused(TEXT("bad-batch"), TEXT("batch must be an integer in [1,2048]."));

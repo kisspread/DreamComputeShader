@@ -8,13 +8,13 @@
 
 ## 发布游戏
 
-当前版本使用目标设备上的 HLSL 编译和反射。运行时会读取明文源码，不能把它当作源码保护方案。默认收集工程和本插件源码根里的 .dcs、.hlsl 与 .hlsli。其他插件应在自己的 Build.cs 中声明运行时依赖。动态材质和网格也要在工程的烹饪范围内。
+当前版本使用目标设备上的 HLSL 编译和反射。运行时会读取明文源码，不能把它当作源码保护方案。默认收集工程和本插件源码根里的 .dcomp、.hlsl 与 .hlsli。其他插件应在自己的 Build.cs 中声明运行时依赖。动态材质和网格也要在工程的烹饪范围内。
 
 只需要特定管线时，先打印清单，再写入配置。以下示例只选 Crowd 和它引用的外部 HLSL。
 
 ```powershell
-./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcs
-./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcs -OutFile Config/DreamComputeStage.txt
+./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcomp
+./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcomp -OutFile Config/DreamComputeStage.txt
 ```
 
 工程路径相对 .uproject 所在目录。静态扫描无法推断运行时动态选择的路径，需要显式列出。调整运行时依赖后重新构建游戏目标。旧的 Ground 笔刷始终单独暂存。清单只控制文本文件，不能代替 UE 对资产引用的烹饪检查。

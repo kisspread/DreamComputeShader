@@ -3,7 +3,7 @@
   "Version": 10000,
   "VersionName": "1.0.0",
   "FriendlyName": "Dream Compute Shader",
-  "Description": "Stateful GPU simulation and scene output from .dcs sources, with a pipeline inspector and Dream MCP support.",
+  "Description": "Stateful GPU simulation and scene output from .dcomp sources, with a pipeline inspector and Dream MCP support.",
   "Category": "DreamPlugin",
   "CreatedBy": "kisspread and contributors",
   "CreatedByURL": "https://github.com/kisspread",

@@ -37,8 +37,8 @@ def main():
         ground.set_actor_label("Validation Ground")
         ground.set_editor_property("grid_size", 17)
         default_source = ground.get_editor_property("brush_file")
-        if default_source != "plugin:Ground.dcs" or not ground.reload_brush():
-            raise AssertionError("Expected the working bundled Ground.dcs pipeline, got " + str(default_source))
+        if default_source != "plugin:Ground.dcomp" or not ground.reload_brush():
+            raise AssertionError("Expected the working bundled Ground.dcomp pipeline, got " + str(default_source))
         checks["default_dcs"] = default_source
         # Grid covers [-200,200] cm on each axis.
         yield from stroke(ground, mode.RAISE, 26, 28, [(0, 0)])

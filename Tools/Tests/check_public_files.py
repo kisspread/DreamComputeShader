@@ -54,7 +54,7 @@ for action in ("create", "diagnose", "verify", "optimize"):
     require(skill.startswith("---\nname: " + key + "\ndescription: "), f"skill front matter {key}")
 
 manifest = json.loads(read("Resources/DreamMCP.json"))
-require(manifest["extensions"] == [".dcs"], "extension mismatch")
+require(manifest["extensions"] == [".dcomp"], "extension mismatch")
 verbs = {row["name"] for row in manifest["actions"]}
 require(verbs == set("check compile info lookup dump diagnostics reset step inspect preview compare profile".split()), "actions changed")
 impl = read("Source/DreamComputeShaderEditor/Private/MCP/DreamComputeMCPActions.cpp")
@@ -68,7 +68,7 @@ for doc in manifest["reference"]:
 
 # A user who copies the opening program should get exactly the tested example.
 example = re.search(r"```text\n(.*?)\n```", read("Docs/language/index.md"), re.S).group(1)
-hello = read("DreamSource/Compute/Basics/Hello.dcs").split("\n", 1)[1]
+hello = read("DreamSource/Compute/Basics/Hello.dcomp").split("\n", 1)[1]
 require(example.strip() == hello.strip(), "language guide Hello drifted from the shipped GPU test")
 tests = []
 for unit in files("Source", "*.cpp"):

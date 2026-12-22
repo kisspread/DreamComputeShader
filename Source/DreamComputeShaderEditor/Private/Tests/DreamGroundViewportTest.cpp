@@ -192,7 +192,7 @@ bool CheckFishCursor(FAutomationTestBase& Test, UWorld* World, FViewport& Viewpo
         if (!bWasActive) Slate.ProcessApplicationActivationEvent(false);
     };
 
-    Fish->PipelineFile = TEXT("plugin:FishSchool.dcs");
+    Fish->PipelineFile = TEXT("plugin:FishSchool.dcomp");
     Fish->bRunSimulation = false;
     Fish->Parameters.Add(TEXT("Count"), 3);
     Fish->Parameters.Add(TEXT("CursorRadius"), 220);

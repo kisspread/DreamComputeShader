@@ -38,7 +38,7 @@ bool FDreamTriangleMeshReload::RunTest(const FString&)
     )DCS");
     const FString Wall = TEXT("output Wall=triangle_mesh(Stone,P,N,I,C);");
     const FString File = FPaths::ConvertRelativePathToFull(
-        FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("TriangleMeshReload"), TEXT(".dcs")));
+        FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("TriangleMeshReload"), TEXT(".dcomp")));
     FActorSpawnParameters Spawn;
     Spawn.ObjectFlags = RF_Transient;
     ADreamPipelineActor* Actor = World->SpawnActor<ADreamPipelineActor>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn);

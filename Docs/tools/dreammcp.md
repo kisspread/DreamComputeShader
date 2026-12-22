@@ -2,7 +2,7 @@
 
 Use a locally built [dream-mcp](https://github.com/TypeDreamMoon/dream-mcp) with the project root or its .uproject. Enable DreamComputeShader explicitly in that descriptor. The server discovers Resources/DreamMCP.json under the project or Engine/Plugins/Marketplace. Configure the workspace engine root if the engine association is unavailable.
 
-Call dream_compute with an action and an args object. The server adds help and reference. Project source names are project-relative. A plugin source uses Plugin.Name:folder/file.dcs or plugin:folder/file.dcs for DCS. Requests cannot read outside registered roots. The endpoint binds to loopback, rejects browser origins and requires its token. Keep Saved/DreamMCP private. Use -NoDreamMCP to disable it.
+Call dream_compute with an action and an args object. The server adds help and reference. Project source names are project-relative. A plugin source uses Plugin.Name:folder/file.dcomp or plugin:folder/file.dcomp for DCS. Requests cannot read outside registered roots. The endpoint binds to loopback, rejects browser origins and requires its token. Keep Saved/DreamMCP private. Use -NoDreamMCP to disable it.
 
 | Action | Behavior |
 |---|---|
@@ -24,5 +24,5 @@ The last seven actions need a rendering process. A headless host can serve the o
 Only run trusted sources. A probe accepts self-contained programs with no host input, external texture, dirty range or rectangle. Limits include 64 MiB of declared resources per instance, 256 steps and 4096 potential passes. These limits do not constrain the kernel body. Inspection uses an explicit GPU fence, excluded from the timing interval. Returned resourceBytes counts declared storage, not actual GPU allocation. A point plot shows XY positions. Integer channels in texture previews clamp to the display range.
 
 ```json
-{"action":"preview","args":{"file":"plugin:Basics/Ripple.dcs","steps":30}}
+{"action":"preview","args":{"file":"plugin:Basics/Ripple.dcomp","steps":30}}
 ```

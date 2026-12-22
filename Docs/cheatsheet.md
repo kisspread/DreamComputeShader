@@ -1,8 +1,8 @@
 # Dream Compute quick reference
 
-A UTF-8 `.dcs` file declares one pipeline. Create project files under `DreamSource/Compute`. Each enabled plugin may publish files under the same relative directory. Use `plugin:Basics/Hello.dcs` to address the built-in example, or `Plugin.Name:Folder/Unit.dcs` to name a provider.
+A UTF-8 `.dcomp` file declares one pipeline. Create project files under `DreamSource/Compute`. Each enabled plugin may publish files under the same relative directory. Use `plugin:Basics/Hello.dcomp` to address the built-in example, or `Plugin.Name:Folder/Unit.dcomp` to name a provider.
 
-1. Read [Hello](../DreamSource/Compute/Basics/Hello.dcs) for a buffer or [Ripple](../DreamSource/Compute/Basics/Ripple.dcs) for a texture.
+1. Read [Hello](../DreamSource/Compute/Basics/Hello.dcomp) for a buffer or [Ripple](../DreamSource/Compute/Basics/Ripple.dcomp) for a texture.
 2. Call `check` before `compile`. Resolve diagnostics at the reported file, line and column.
 3. Inspect the plan with `dump`. On a rendering host, try `inspect` with Hello or `preview` with Ripple and 30 steps.
 4. When a pipeline needs scene inputs, run it on the actor providing those inputs. Reload keeps compatible state. Reset discards the instance's previous contents.

@@ -24,7 +24,7 @@ try {
     $Command=$Command.ToLowerInvariant()
     if ($Command -eq 'info') {
         $info=[ordered]@{
-            plugin='DreamComputeShader';version=$descriptor.VersionName;parser='.dcs'
+            plugin='DreamComputeShader';version=$descriptor.VersionName;parser='.dcomp'
             source='DreamSource/Compute';platform='Win64';backend='Compushady';rhi='D3D12 SM6'
             powershell=$PSVersionTable.PSVersion.ToString()
         }
@@ -40,7 +40,7 @@ try {
         exit 0
     }
     if ($All -and ($Command -ne 'check' -or $Source)) {throw 'Use -All with check and no filename.'}
-    if ($Command -eq 'lookup' -and !$Name -and $Source -and $Source -notlike '*.dcs') {$Name=$Source;$Source=''}
+    if ($Command -eq 'lookup' -and !$Name -and $Source -and $Source -notlike '*.dcomp') {$Name=$Source;$Source=''}
     if (!$All -and !$Source -and $Command -ne 'lookup') {throw 'Supply a source file or a plugin: identifier.'}
     $hostProject = Resolve-DcsProject $Project
     $projectDir = Split-Path -Parent $hostProject

@@ -95,7 +95,7 @@ void ADreamFireRing::ReloadPipeline()
     const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if (!Plugin) return;
     FDreamPipelinePlan Plan;
-    const FString Path = Plugin->GetBaseDir() / TEXT("DreamSource/Compute/FireRing/FireRing.dcs");
+    const FString Path = Plugin->GetBaseDir() / TEXT("DreamSource/Compute/FireRing/FireRing.dcomp");
     if (DreamPipelineLanguage::CompileFile(Path,Plan,LastPipelineError))
     {
         auto TargetOK = [&Plan](FName Name)

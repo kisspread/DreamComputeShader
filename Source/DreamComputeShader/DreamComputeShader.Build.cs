@@ -57,7 +57,7 @@ public class DreamComputeShader : ModuleRules
     private static bool IsSource(string FilePath)
     {
         string Extension = Path.GetExtension(FilePath).ToLowerInvariant();
-        return Extension == ".dcs" || Extension == ".hlsl" || Extension == ".hlsli";
+        return Extension == ".dcomp" || Extension == ".hlsl" || Extension == ".hlsli";
     }
 
     private void StageSources(string Root)

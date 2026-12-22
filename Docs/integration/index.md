@@ -13,7 +13,7 @@ The optional **Dream Waterworks** level lives in the ZerolUe host, at `/Game/Exp
 | Source | Role |
 |---|---|
 | DreamSimulation | A 60 Hz local water loop, 5 Hz logistics steps, 10,000 remote sites and a finite power budget |
-| `DreamSource/Compute/Experiments/DreamWaterworks/Telemetry.dcs` | A rolling buffer with 256 samples and a 512 × 128 RGBA display texture |
+| `DreamSource/Compute/Experiments/DreamWaterworks/Telemetry.dcomp` | A rolling buffer with 256 samples and a 512 × 128 RGBA display texture |
 | DreamShader | M_WaterworksScope consumes the texture. M_WaterworksMetal supplies the instanced industrial structure |
 | DreamFX | NS_WaterworksSpray places droplets at measured stream contacts. It owns no water inventory |
 | DreamGUI | WBP_Waterworks exposes six controls, two gauges and live readings at several viewport sizes |

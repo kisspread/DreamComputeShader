@@ -180,7 +180,7 @@ struct DREAMCOMPUTESHADER_API FDreamPipelinePlan
     TArray<FDreamTriangleMeshOutputDecl> TriangleMeshOutputs;
     TArray<FDreamEventOutputDecl> EventOutputs;
     FString LayoutHash;  // resident input/state resource schemas, used to preserve compatible GPU allocations
-    FString ProgramHash; // all .dcs / external HLSL inputs
+    FString ProgramHash; // all .dcomp / external HLSL inputs
     const FDreamResourceDecl *FindResource(FName Key) const;
     const FDreamKernelDecl *FindKernel(FName Key) const;
     const FDreamParamDecl *FindParam(FName Key) const;

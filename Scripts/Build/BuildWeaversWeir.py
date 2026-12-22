@@ -370,7 +370,7 @@ def build(replace=False):
         a.set_editor_property("cell_size",10.)
         a.set_editor_property("vertical",vert)
         a.set_editor_property("surface_material",mat)
-        a.set_editor_property("pipeline_file","plugin:"+source+".dcs")
+        a.set_editor_property("pipeline_file","plugin:"+source+".dcomp")
         assert a.reset_pipeline(),(label,a.get_editor_property("last_error"))
     for name,tag,eye,target,fov,primary in [
         ("Ripple Channel","WeirBasinCamera",(-420,-690,594),(-140,6,82),48,False),

@@ -1,6 +1,6 @@
 // Cloud Surfing (Lumaris, MIT), upstream FS_TRANS, FS_MS and FS_SKY.
 // See LICENSE.CloudSurfing.txt for the upstream MIT terms.
-// All lengths in this file are kilometers. Each entry is dispatched by CloudSurfing.dcs.
+// All lengths in this file are kilometers. Each entry is dispatched by CloudSurfing.dcomp.
 Texture2D<float4> TransLut;
 Texture2D<float4> MultiLut;
 StructuredBuffer<float4> Camera;

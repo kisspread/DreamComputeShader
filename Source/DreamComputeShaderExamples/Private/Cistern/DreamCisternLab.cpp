@@ -134,7 +134,7 @@ void UDreamCisternComponent::ReloadWater()
     if(!Runtime || !Runtime->bReady) return;
     auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if(!Plugin) return;
-    const FString Path=Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Cistern/Cistern.dcs");
+    const FString Path=Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Cistern/Cistern.dcomp");
     const bool bLoaded = Runtime->Pipeline.GetPlan()
         ? Runtime->Pipeline.LoadFile(Path,Device().PipelineError)
         : Runtime->Pipeline.LoadSharedFile(Path,Device().PipelineError);

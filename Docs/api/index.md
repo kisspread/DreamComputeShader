@@ -16,7 +16,7 @@ bool WriteScale(FDreamPipelineGPU& Instance, double Scale, FString& Error)
 bool CreatePair(FDreamPipelineGPU& Left, FDreamPipelineGPU& Right, FString& Error)
 {
     FDreamPipelineGPU Program;
-    if (!Program.LoadFile(TEXT("plugin:Basics/Hello.dcs"), Error)) return false;
+    if (!Program.LoadFile(TEXT("plugin:Basics/Hello.dcomp"), Error)) return false;
     Left = Program.CreateInstance();
     Right = Program.CreateInstance();
     return WriteScale(Left, 2, Error) && WriteScale(Right, 3, Error);

@@ -6,9 +6,9 @@
 ./.skill/dcs.ps1 info
 ./.skill/dcs.ps1 check -All -Project $project
 ./.skill/dcs.ps1 lookup DCS3004 -Project $project
-./.skill/dcs.ps1 inspect plugin:Basics/Hello.dcs -Project $project -Offset 64 -Count 1 -Json
-./.skill/dcs.ps1 preview plugin:Basics/Ripple.dcs -Project $project -Steps 30
-./.skill/dcs.ps1 profile plugin:Basics/Ripple.dcs -Project $project -Steps 64 -Json
+./.skill/dcs.ps1 inspect plugin:Basics/Hello.dcomp -Project $project -Offset 64 -Count 1 -Json
+./.skill/dcs.ps1 preview plugin:Basics/Ripple.dcomp -Project $project -Steps 30
+./.skill/dcs.ps1 profile plugin:Basics/Ripple.dcomp -Project $project -Steps 64 -Json
 ```
 
 CLI 返回 0 表示操作完成，1 表示源文件错误，2 表示宿主或参数问题。`compare` 成功后还要读取 `data.equal` 判断结果是否一致。`-All` 只用于检查。成功时默认清理临时请求、报告及日志，预览图片会留在工程的 Saved/DreamMCP/artifacts。`-KeepLog` 保留本次日志。
@@ -33,7 +33,7 @@ CLI 返回 0 表示操作完成，1 表示源文件错误，2 表示宿主或参
 在本机的 [dream-mcp](https://github.com/TypeDreamMoon/dream-mcp) 里选择显式启用本插件的项目，使用 `dream_workspace status` 确认发现 `dream_compute`。服务端补充 help 和 reference，核心动作由 UE 提供。MCP 工具的例子如下。
 
 ```json
-{"action":"step","args":{"file":"plugin:Basics/Ripple.dcs","session":"pool","steps":30}}
+{"action":"step","args":{"file":"plugin:Basics/Ripple.dcomp","session":"pool","steps":30}}
 ```
 
 同一进程再次使用 pool 调用 inspect 或 preview 时，默认不会额外推进。源代码变更后需要显式 reset。最多保留四个会话。会话不触碰当前关卡的 Actor。检查、预览和计时应在可信的文件中执行。涉及宿主纹理、外部数据和脏区的程序请在真实关卡中运行。

@@ -149,7 +149,7 @@ def run():
             world=editor.get_game_world()
             if world and levels.is_in_play_in_editor():
                 actors=ue.GameplayStatics.get_all_actors_of_class(world,ue.DreamGridSurface)
-                cloth=next((a for a in actors if a.get_editor_property("pipeline_file")=="plugin:WindCloth.dcs"),None)
+                cloth=next((a for a in actors if a.get_editor_property("pipeline_file")=="plugin:WindCloth.dcomp"),None)
                 if cloth and cloth.get_editor_property("displacement_map"): break
             yield
         else: raise AssertionError("Missing initialized sail in the PIE workshop")

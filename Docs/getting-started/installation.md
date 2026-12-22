@@ -28,6 +28,6 @@ Use the project's existing launcher if it also checks module manifests. UBT must
 
 ## First run
 
-From the plugin root run `./.skill/dcs.ps1 check plugin:Basics/Hello.dcs -Project $project`. Use [the inspector](../tools/inspector.md) to run a GPU preview. The plugin needs neither Demo assets under /Game nor a service connection. The maps already contain the generated art. To author new pipelines, start with [the source layout](project-layout.md).
+From the plugin root run `./.skill/dcs.ps1 check plugin:Basics/Hello.dcomp -Project $project`. Use [the inspector](../tools/inspector.md) to run a GPU preview. The plugin needs neither Demo assets under /Game nor a service connection. The maps already contain the generated art. To author new pipelines, start with [the source layout](project-layout.md).
 
 The separate [DreamComputeShaderDemo](https://github.com/kisspread/DreamComputeShaderDemo) uses more shared plugins. Its SharedPlugins.json records the revisions used by that host. It does not install dependencies.

@@ -4,13 +4,13 @@
   "id": "compute",
   "plugin": "DreamComputeShader",
   "title": "DreamComputeShader",
-  "description": "DreamComputeShader runs stateful GPU simulations from .dcs sources. Inspect resource bindings and event-driven dispatch, check pipeline code, and validate HLSL before feeding scene instances, meshes or textures. Probe actions execute trusted, self-contained programs on a private instance. They never change a level.",
+  "description": "DreamComputeShader runs stateful GPU simulations from .dcomp sources. Inspect resource bindings and event-driven dispatch, check pipeline code, and validate HLSL before feeding scene instances, meshes or textures. Probe actions execute trusted, self-contained programs on a private instance. They never change a level.",
   "route": "/dream/compute",
   "host": {
     "commandlet": "DreamComputeHost"
   },
   "extensions": [
-    ".dcs"
+    ".dcomp"
   ],
   "sourceRoots": [
     "DreamSource/Compute"
@@ -58,7 +58,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -85,7 +85,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -112,7 +112,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -143,7 +143,7 @@
           },
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -168,7 +168,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -195,7 +195,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -262,7 +262,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -329,7 +329,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -384,7 +384,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -439,7 +439,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",
@@ -474,7 +474,7 @@
           },
           "other": {
             "type": "string",
-            "description": "Optional other .dcs source with the same selected output."
+            "description": "Optional other .dcomp source with the same selected output."
           }
         },
         "required": [
@@ -494,7 +494,7 @@
         "properties": {
           "file": {
             "type": "string",
-            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+            "description": "Project-relative DreamSource/Compute/Name.dcomp or Plugin.Name:Name.dcomp. Use plugin:Basics/Hello.dcomp to try a built-in."
           },
           "batch": {
             "type": "integer",

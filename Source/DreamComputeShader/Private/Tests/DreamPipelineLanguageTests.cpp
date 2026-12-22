@@ -39,7 +39,7 @@ static const TCHAR *Source = TEXT(R"DCS(pipeline Example {
 
 static bool Compile(const FString &SourceText, FDreamPipelinePlan &Out, FString &Error)
 {
-    return DreamPipelineLanguage::CompileText(TEXT("test.dcs"), SourceText, Out, Error);
+    return DreamPipelineLanguage::CompileText(TEXT("test.dcomp"), SourceText, Out, Error);
 }
 } // namespace DreamDCSTests
 
@@ -157,7 +157,7 @@ bool FDreamPipelineRepeatTest::RunTest(const FString &)
         {TEXT("pass Final"), TEXT("pass Ping_3"), TEXT("Duplicate name")},
         {TEXT("pass Pong"), TEXT("pass Ping"), TEXT("Duplicate name")},
         {TEXT("Src=Field; Dst=Work;"), TEXT("Src=Work; Dst=Field;"), TEXT("before it is produced")},
-        {TEXT("Src=Field; Dst=Work;"), TEXT("Typo=Field; Dst=Work;"), TEXT("test.dcs:11:")},
+        {TEXT("Src=Field; Dst=Work;"), TEXT("Typo=Field; Dst=Work;"), TEXT("test.dcomp:11:")},
         {TEXT("repeat(6)"), TEXT("repeat(1024) { pass A {run=Copy; over=one;} pass B {run=Copy; over=one;}"
                                   "pass C {run=Copy; over=one;} pass D {run=Copy; over=one;} } repeat(6)"),
             TEXT("4096 expanded passes")},
@@ -165,7 +165,7 @@ bool FDreamPipelineRepeatTest::RunTest(const FString &)
     for (const auto &C : Cases)
     {
         TestFalse(C.Message, DreamDCSTests::Compile(Text.Replace(C.From, C.To, ESearchCase::CaseSensitive), Plan, Error));
-        TestTrue(TEXT("Repeat diagnostic at original source location"), Error.StartsWith(TEXT("test.dcs:")) && Error.Contains(C.Message));
+        TestTrue(TEXT("Repeat diagnostic at original source location"), Error.StartsWith(TEXT("test.dcomp:")) && Error.Contains(C.Message));
         TestEqual(TEXT("Invalid repeat preserves last plan"), Plan.ProgramHash, Hash);
     }
     TestTrue(TEXT("Change iteration count"), DreamDCSTests::Compile(Text.Replace(TEXT("repeat(6)"), TEXT("repeat(1)")), Plan, Error));
@@ -195,7 +195,7 @@ bool FDreamPipelineLayeredTextureTest::RunTest(const FString &)
     FDreamPipelinePlan Plan;
     FString Error;
     const auto Compile = [&](const FString &Source, int32 BatchSize) {
-        return DreamPipelineLanguage::CompileText(TEXT("layers.dcs"), Source, Plan, Error, BatchSize);
+        return DreamPipelineLanguage::CompileText(TEXT("layers.dcomp"), Source, Plan, Error, BatchSize);
     };
     if (!DreamDCSTests::Compile(Text, Plan, Error))
     {
@@ -239,7 +239,7 @@ bool FDreamPipelineLayeredTextureTest::RunTest(const FString &)
     for (const auto &C : Cases)
     {
         TestFalse(C.Message, Compile(Text.Replace(C.From, C.To, ESearchCase::CaseSensitive), 20));
-        TestTrue(TEXT("Source-located array diagnostic"), Error.StartsWith(TEXT("layers.dcs:")) && Error.Contains(C.Message));
+        TestTrue(TEXT("Source-located array diagnostic"), Error.StartsWith(TEXT("layers.dcomp:")) && Error.Contains(C.Message));
         TestEqual(TEXT("Invalid array declaration preserves plan"), Plan.ProgramHash, Program);
     }
     TestFalse(TEXT("Reject zero batch size"), Compile(Text, 0));
@@ -336,7 +336,7 @@ bool FDreamPipelineBadProgramTest::RunTest(const FString &)
         const FString Bad = Text.Replace(C.From, C.To, ESearchCase::CaseSensitive);
         TestFalse(C.ErrorFragment, DreamDCSTests::Compile(Bad, Plan, Error));
         TestTrue(TEXT("Error explains problem and names source location"),
-                 Error.StartsWith(TEXT("test.dcs:")) && Error.Contains(C.ErrorFragment));
+                 Error.StartsWith(TEXT("test.dcomp:")) && Error.Contains(C.ErrorFragment));
         TestEqual(TEXT("Failure is atomic"), Plan.ProgramHash, GoodHash);
     }
     return true;
@@ -383,7 +383,7 @@ bool FDreamTriangleMeshLanguageTest::RunTest(const FString&)
     {
         TestFalse(Bad.Expected, DreamDCSTests::Compile(Text.Replace(Bad.From, Bad.To), Plan, Error));
         TestTrue(TEXT("Source-located triangle output diagnostic"),
-            Error.StartsWith(TEXT("test.dcs:")) && Error.Contains(Bad.Expected));
+            Error.StartsWith(TEXT("test.dcomp:")) && Error.Contains(Bad.Expected));
         TestEqual(TEXT("An invalid edit retains the last valid plan"), Plan.ProgramHash, GoodProgram);
     }
     return true;
@@ -397,7 +397,7 @@ bool FDreamPipelineExternalTest::RunTest(const FString &)
     const FString Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"), FGuid::NewGuid().ToString());
     IFileManager::Get().MakeDirectory(*Dir, true);
     const FString Hlsl = FPaths::Combine(Dir, TEXT("bounds.hlsl"));
-    const FString File = FPaths::Combine(Dir, TEXT("bounds.dcs"));
+    const FString File = FPaths::Combine(Dir, TEXT("bounds.dcomp"));
     const FString Unit =
         TEXT("pipeline B { state B : buffer<uint>(capacity=65); hlslfun Reduce { readwrite Values : buffer<uint>; "
              "source=file(\"bounds.hlsl\"); entry=Compute; } on tick { pass A { run=Reduce; over=elements(B); Values=B; } } }");
@@ -421,7 +421,7 @@ bool FDreamPipelineExternalTest::RunTest(const FString &)
     IFileManager::Get().Delete(*Hlsl);
     TestFalse(TEXT("Missing external file"), DreamPipelineLanguage::CompileFile(File, Out, Error));
     TestTrue(TEXT("Missing unit points to importing source"),
-             Error.Contains(TEXT("bounds.dcs:1:")) && Error.Contains(TEXT("bounds.hlsl")));
+             Error.Contains(TEXT("bounds.dcomp:1:")) && Error.Contains(TEXT("bounds.hlsl")));
     IFileManager::Get().Delete(*File);
     IFileManager::Get().DeleteDirectory(*Dir);
     return true;

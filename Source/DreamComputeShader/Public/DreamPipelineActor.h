@@ -27,7 +27,7 @@ struct FDreamSceneEventPacket
 };
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDreamSceneEventReceived, const FDreamSceneEventPacket&, Packet);
 
-/** A host for a .dcs instance. The program owns the algorithm and named scene outputs. */
+/** A host for a .dcomp instance. The program owns the algorithm and named scene outputs. */
 UCLASS()
 class DREAMCOMPUTESHADER_API ADreamPipelineActor : public AActor
 {
@@ -39,7 +39,7 @@ public:
     TObjectPtr<USplineComponent> Path;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Pipeline")
-    FString PipelineFile = TEXT("plugin:SplineStairs.dcs");
+    FString PipelineFile = TEXT("plugin:SplineStairs.dcomp");
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Pipeline")
     TMap<FName, double> Parameters;
@@ -85,7 +85,7 @@ public:
     UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Open Pipeline File", ToolTip="Open this actor's current pipeline source in a text editor."))
     void OpenPipelineFile() const;
 #endif
-    UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Reload .dcs and keep state")) void ApplyPipelineChanges() { ReloadPipeline(); }
+    UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Reload .dcomp and keep state")) void ApplyPipelineChanges() { ReloadPipeline(); }
     UFUNCTION(CallInEditor, Category="Pipeline", meta=(DisplayName="Reset GPU state and rebuild")) void ReinitializePipeline() { ResetPipeline(); }
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool UpdateInputs(bool bFull = false);
     UFUNCTION(BlueprintCallable, Category="Pipeline") bool StepSimulation(float DeltaSeconds);

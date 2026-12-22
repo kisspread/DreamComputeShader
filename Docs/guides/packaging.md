@@ -16,16 +16,16 @@ The plugin package includes the diagnostic fixtures in `Tests/Corpus` and the ex
 
 ## Game staging
 
-Without a list the module stages .dcs, .hlsl and .hlsli files from its installed source folder and the project's configured compute folder. Other plugins providing compute sources must declare their own runtime dependencies in their Build.cs. The tiny legacy Ground brush is staged separately. The Unreal cooker still decides which .uasset files to include. Dynamic LoadObject calls for example materials require explicit cooking rules in your project.
+Without a list the module stages .dcomp, .hlsl and .hlsli files from its installed source folder and the project's configured compute folder. Other plugins providing compute sources must declare their own runtime dependencies in their Build.cs. The tiny legacy Ground brush is staged separately. The Unreal cooker still decides which .uasset files to include. Dynamic LoadObject calls for example materials require explicit cooking rules in your project.
 
 For a minimal Crowd build, generate a list in your project. Preview the list before writing it. The tool refuses to replace an existing list except with -Force.
 
 ```powershell
-./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcs
-./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcs -OutFile Config/DreamComputeStage.txt
+./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcomp
+./Tools/Packaging/New-DcsStageList.ps1 -Project $project -Source plugin:Crowd.dcomp -OutFile Config/DreamComputeStage.txt
 ```
 
-This produces two entries. The first selects `plugin:Crowd.dcs` and the second selects `plugin:SeedCrowd.hlsl`. A project source is expressed relative to the project root. The scanner follows literal file references and quoted #include directives. Add dynamically selected units explicitly. Rebuild the game target when the file list or roots change. Omitting the list restores automatic inclusion.
+This produces two entries. The first selects `plugin:Crowd.dcomp` and the second selects `plugin:SeedCrowd.hlsl`. A project source is expressed relative to the project root. The scanner follows literal file references and quoted #include directives. Add dynamically selected units explicitly. Rebuild the game target when the file list or roots change. Omitting the list restores automatic inclusion.
 
 Run the game acceptance test in an isolated, existing C++ host with a matching editor build. Supply a different fresh output directory. The script cooks L_Crowd, stages a Development game and starts its executable. It checks the final counter and actual GPU integration with both the map's overrides and the language defaults. This test is restricted to non-Shipping builds via -DcsPackageSmoke.
 

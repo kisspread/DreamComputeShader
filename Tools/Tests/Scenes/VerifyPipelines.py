@@ -59,7 +59,7 @@ def read(actor):
 
 
 def compare_full(actor, points, label):
-    reference = new_actor("plugin:SplineStairs.dcs", "Reference")
+    reference = new_actor("plugin:SplineStairs.dcomp", "Reference")
     try:
         set_path(reference, points)
         reference.set_editor_property("parameters", dict(actor.get_editor_property("parameters")))
@@ -91,13 +91,13 @@ def main():
     map_file = ROOT / "Content" / (qa_map.removeprefix("/Game/") + ".umap")
     if map_file.exists() or ue.EditorAssetLibrary.does_asset_exist(qa_map):
         raise FileExistsError(f"Pipeline test map already exists: {qa_map}")
-    source = ROOT / "Saved" / "Validation" / ("CustomPipeline_" + token + ".dcs")
+    source = ROOT / "Saved" / "Validation" / ("CustomPipeline_" + token + ".dcomp")
     raw = source.with_suffix(".hlsl")
-    crowd_edit = source.with_name("ExtraOutput_" + token + ".dcs")
+    crowd_edit = source.with_name("ExtraOutput_" + token + ".dcomp")
     try:
         ue.EditorLoadingAndSavingUtils.new_blank_map(False)
         points = [(0,0,0),(410,0,0),(825,0,225),(1250,0,455),(1650,0,455),(2060,0,680),(2490,0,910),(2910,0,910)]
-        stair = new_actor("plugin:SplineStairs.dcs", "Spline Test")
+        stair = new_actor("plugin:SplineStairs.dcomp", "Spline Test")
         set_path(stair, points)
         run(stair, reset=True)
         initial = read(stair)
@@ -199,7 +199,7 @@ def main():
         run(stair)
         reduced=compare_full(stair,short,"truncate_and_change_lamp_interval")
         require(all(i<192 for name in OUTPUTS for i in active(reduced,name)),"retired_rows_cleared")
-        crowd=new_actor("plugin:Crowd.dcs","Crowd Test")
+        crowd=new_actor("plugin:Crowd.dcomp","Crowd Test")
         run(crowd,reset=True)
         crowd.step_simulation(0.125)
         x0=crowd.inspect_floats("Agents")[0]
@@ -208,7 +208,7 @@ def main():
         require(abs(x1-x0-0.075)<0.0001,"persistent_simulation",x1)
         require(crowd.inspect_integers("Live")[0]==256,"crowd_gpu_count")
         library = _plugin_dir / "DreamSource/Compute"
-        text = (library / "Crowd.dcs").read_text(encoding="utf-8").replace('file("SeedCrowd.hlsl")','file("' + os.path.relpath(library / "SeedCrowd.hlsl", crowd_edit.parent).replace(os.sep, "/") + '")')
+        text = (library / "Crowd.dcomp").read_text(encoding="utf-8").replace('file("SeedCrowd.hlsl")','file("' + os.path.relpath(library / "SeedCrowd.hlsl", crowd_edit.parent).replace(os.sep, "/") + '")')
         crowd_edit.write_text(text[:text.rfind("}")] + "output PreviewCopy=instances(PreviewMesh,Instances,Live);\n}",encoding="utf-8")
         crowd.set_editor_property("pipeline_file",str(crowd_edit))
         require(crowd.reload_pipeline(),"new_scene_output_without_cpp")

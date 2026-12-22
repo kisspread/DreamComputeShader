@@ -246,7 +246,7 @@ bool ADreamGround::ReloadBrush()
 bool ADreamGround::UpdateBrush(bool bForceCompile)
 {
     const FString Path = BrushPath();
-    if (FPaths::GetExtension(Path).Equals(TEXT("dcs"),ESearchCase::IgnoreCase))
+    if (FPaths::GetExtension(Path).Equals(DreamCompute::Sources::PipelineExtension, ESearchCase::IgnoreCase))
     {
         FString Error;
         if (!GPU.LoadPipelineFile(Path, Error))

@@ -12,7 +12,7 @@ sys.path.insert(0, str(_plugin_dir / "Scripts"))
 from DreamEditorRun import run_steps
 
 MAP = "/DreamComputeShader/Examples/PipelineLab/L_PlanterWorks"
-PIPELINE = "plugin:PlanterWorks.dcs"
+PIPELINE = "plugin:PlanterWorks.dcomp"
 SLOTS = 12
 PITCH = 105.0
 FLOWERS = ("Corals", "Golds", "Lilacs")

@@ -186,7 +186,7 @@ bool ResolveRequest(const FString& Source, FString& File, FString& Root)
             if (!Relative.RemoveFromStart(Item.Prefix) || Relative.Contains(TEXT(":"))) continue;
             Candidate = Full(Item.Directory / Relative);
         }
-        if (!IsAllowedFile(Candidate, Item.Directory, TEXT("dcs"))) return false;
+        if (!IsAllowedFile(Candidate, Item.Directory, PipelineExtension)) return false;
         File = Candidate;
         Root = Item.Directory;
         return true;

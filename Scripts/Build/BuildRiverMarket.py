@@ -270,7 +270,7 @@ def build(replace=False):
     traffic.set_actor_label("River Market | GPU villagers")
     traffic.set_actor_location(V(),False,False)
     traffic.set_editor_property("town",town)
-    traffic.set_editor_property("pipeline_file","plugin:Villagers.dcs")
+    traffic.set_editor_property("pipeline_file","plugin:Villagers.dcomp")
     traffic.set_editor_property("mesh_slots",slots)
     traffic.set_editor_property("local_bounds_extent",V(4800,4800,2200))
     houses=stream(town,"HouseSites"); roads=stream(town,"RoadSites"); trees=stream(town,"PlantSites")

@@ -1,6 +1,6 @@
 ---
 name: dream-compute-verify
-description: Validate .dcs source, HLSL reflection, GPU output and a host scene with the Dream Compute tools.
+description: Validate .dcomp source, HLSL reflection, GPU output and a host scene with the Dream Compute tools.
 ---
 
 # Verify a change
@@ -12,4 +12,4 @@ Run check, dump, compile and the relevant output check on the same source revisi
 - If inputs come from an actor, verify a real map. Check init, a normal tick, a parameter change, pause and a reset on a disposable instance. Confirm two instances retain independent state.
 - For publication run [the host tests](../../Docs/contributing/testing.md), [plugin packaging and the game smoke test](../../Docs/guides/packaging.md). Look for absent as well as failed tests.
 
-From the plugin root use `./.skill/dcs.ps1 inspect plugin:Basics/Hello.dcs -Offset 64 -Count 1 -Project $project -Json` as a device control. Expect 128. Include actual results and untested configurations in the handoff.
+From the plugin root use `./.skill/dcs.ps1 inspect plugin:Basics/Hello.dcomp -Offset 64 -Count 1 -Project $project -Json` as a device control. Expect 128. Include actual results and untested configurations in the handoff.

@@ -6,13 +6,13 @@ PowerShell 7.2+ runs [.skill/dcs.ps1](../../.skill/dcs.ps1). Start at the plugin
 ./.skill/dcs.ps1 info
 ./.skill/dcs.ps1 check -All -Project $project
 ./.skill/dcs.ps1 lookup DCS3004 -Project $project
-./.skill/dcs.ps1 lookup plugin:Crowd.dcs -Name Live -Project $project -Json
-./.skill/dcs.ps1 compile plugin:Basics/Ripple.dcs -Project $project
-./.skill/dcs.ps1 preview plugin:Basics/Ripple.dcs -Steps 30 -Project $project
-./.skill/dcs.ps1 step plugin:Basics/Hello.dcs -Offset 64 -Count 1 -Project $project
-./.skill/dcs.ps1 inspect plugin:Crowd.dcs -Resource Live -Count 1 -Project $project
-./.skill/dcs.ps1 profile plugin:Basics/Ripple.dcs -Steps 64 -Project $project
-./.skill/dcs.ps1 compare plugin:Basics/Hello.dcs -Project $project
+./.skill/dcs.ps1 lookup plugin:Crowd.dcomp -Name Live -Project $project -Json
+./.skill/dcs.ps1 compile plugin:Basics/Ripple.dcomp -Project $project
+./.skill/dcs.ps1 preview plugin:Basics/Ripple.dcomp -Steps 30 -Project $project
+./.skill/dcs.ps1 step plugin:Basics/Hello.dcomp -Offset 64 -Count 1 -Project $project
+./.skill/dcs.ps1 inspect plugin:Crowd.dcomp -Resource Live -Count 1 -Project $project
+./.skill/dcs.ps1 profile plugin:Basics/Ripple.dcomp -Steps 64 -Project $project
+./.skill/dcs.ps1 compare plugin:Basics/Hello.dcomp -Project $project
 ```
 
 The offline info action starts no engine. The static actions use NullRHI. Device actions use D3D12 with commandlet rendering. Each invocation has a new process. Use [MCP](dreammcp.md) to keep a session alive or reset it. The CLI diagnostics action checks the saved source again. -All is restricted to check. It walks project and enabled plugin roots without saving packages.

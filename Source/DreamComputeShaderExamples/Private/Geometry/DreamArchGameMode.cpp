@@ -28,7 +28,7 @@ ADreamPipelineActor* ADreamArchController::Wall()
     {
         for (TActorIterator<ADreamPipelineActor> It(GetWorld()); It; ++It)
         {
-            if (It->PipelineFile == TEXT("plugin:ArchWorkshop.dcs"))
+            if (It->PipelineFile == TEXT("plugin:ArchWorkshop.dcomp"))
             {
                 CachedWall = *It;
                 break;

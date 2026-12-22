@@ -5,7 +5,7 @@
 | Start here | Next step |
 |---|---|
 | [Install and choose a host](getting-started/installation.md) | [Write a first pipeline](cheatsheet.md) |
-| [Source roots and migration](getting-started/project-layout.md) | [The .dcs language](language/index.md) |
+| [Source roots and migration](getting-started/project-layout.md) | [The .dcomp language](language/index.md) |
 | [Runtime model](runtime/index.md) | [Use the C++ API](api/index.md) |
 | [Inspect a plan or output](tools/inspector.md) | [Use the CLI](tools/cli.md) |
 | [Connect Dream MCP](tools/dreammcp.md) | [Look up a diagnostic](diagnostics/index.md) |

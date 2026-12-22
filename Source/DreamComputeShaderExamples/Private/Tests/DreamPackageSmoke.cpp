@@ -20,7 +20,7 @@ static bool ValidateWorld(UWorld& World, FString& Error)
 {
     ADreamPipelineActor* Host = nullptr;
     for (TActorIterator<ADreamPipelineActor> It(&World); It; ++It)
-        if (It->PipelineFile.EndsWith(TEXT("Crowd.dcs"))) { Host=*It; break; }
+        if (It->PipelineFile.EndsWith(TEXT("Crowd.dcomp"))) { Host=*It; break; }
     if (!Host) { Error = TEXT("Expected L_Crowd with its pipeline actor."); return false; }
     const FString Source = DreamCompute::Sources::Resolve(Host->PipelineFile);
     if (!FPaths::FileExists(Source) || !FPaths::FileExists(FPaths::GetPath(Source)/TEXT("SeedCrowd.hlsl")))

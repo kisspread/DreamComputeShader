@@ -20,7 +20,7 @@ function Register-DcsFile([string]$path,[string]$root,[string]$prefix) {
         throw "Source escapes its root: $path"
     }
     $item=Get-Item -LiteralPath $full
-    if ($item.PSIsContainer -or $item.Extension -notin '.dcs','.hlsl','.hlsli') {throw "Not a DCS source: $path"}
+    if ($item.PSIsContainer -or $item.Extension -notin '.dcomp','.hlsl','.hlsli') {throw "Not a DCS source: $path"}
     for($cursor=$item; $cursor -and $cursor.FullName -ne $root; ){
         if ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) {throw "Refusing a linked source: $path"}
         if ($cursor.PSIsContainer) {$cursor=$cursor.Parent} else {$cursor=$cursor.Directory}
@@ -29,7 +29,7 @@ function Register-DcsFile([string]$path,[string]$root,[string]$prefix) {
     if (!$files.Add($id)) {return}
     $content=Get-Content -Raw -LiteralPath $full -Encoding utf8
     # Conservative. An explicit source list may include dynamically selected files as well.
-    $pattern=if ($item.Extension -eq '.dcs') {'(?i)\bfile\s*\(\s*"([^"]+)"\s*\)'} else {'(?m)^\s*#\s*include\s*"([^"]+)"'}
+    $pattern=if ($item.Extension -eq '.dcomp') {'(?i)\bfile\s*\(\s*"([^"]+)"\s*\)'} else {'(?m)^\s*#\s*include\s*"([^"]+)"'}
     foreach ($m in [regex]::Matches($content,$pattern)) {
         Register-DcsFile (Join-Path $item.DirectoryName $m.Groups[1].Value) $root $prefix
     }

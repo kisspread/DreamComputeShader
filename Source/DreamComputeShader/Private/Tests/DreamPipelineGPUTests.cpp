@@ -26,7 +26,7 @@ bool FDreamProgramInstances::RunTest(const FString&)
     FDreamPipelinePlan Plan;
     FDreamPipelineGPU Template;
     FString Error;
-    if (!DreamPipelineLanguage::CompileText(TEXT("Parts.dcs"),Source,Plan,Error) || !Template.LoadPlan(Plan,Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("Parts.dcomp"),Source,Plan,Error) || !Template.LoadPlan(Plan,Error))
     {
         AddError(Error);
         return false;
@@ -81,7 +81,7 @@ bool FDreamBufferDimensions::RunTest(const FString&)
     FDreamPipelineInvocation Call;
     Call.Trigger=TEXT("tick");
     TArray<uint8> Data;
-    if (!DreamPipelineLanguage::CompileText(TEXT("Bounds.dcs"),Source,Plan,Error) ||
+    if (!DreamPipelineLanguage::CompileText(TEXT("Bounds.dcomp"),Source,Plan,Error) ||
         !GPU.LoadPlan(Plan,Error) || !GPU.Execute(Call,Error) || !GPU.SnapshotSync(TEXT("Observed"),Data,Error))
     { AddError(Error); return false; }
     uint32 Sizes[4];
@@ -151,7 +151,7 @@ bool FDreamExternalAssetTextures::RunTest(const FString&)
     FString Error;
     FDreamPipelinePlan Plan;
     FDreamPipelineGPU GPU;
-    if (!DreamPipelineLanguage::CompileText(TEXT("Assets.dcs"), Source, Plan, Error) || !GPU.LoadPlan(Plan, Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("Assets.dcomp"), Source, Plan, Error) || !GPU.LoadPlan(Plan, Error))
     {
         AddError(Error);
         return false;
@@ -218,7 +218,7 @@ bool FDreamTextureDispatchExtent::RunTest(const FString&)
     FDreamPipelinePlan Plan;
     FDreamPipelineGPU Template;
     FString Error;
-    if (!DreamPipelineLanguage::CompileText(TEXT("TextureExtent.dcs"), Source, Plan, Error) || !Template.LoadPlan(Plan, Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("TextureExtent.dcomp"), Source, Plan, Error) || !Template.LoadPlan(Plan, Error))
     {
         AddError(Error);
         return false;
@@ -309,7 +309,7 @@ bool FDreamSamplerBinding::RunTest(const FString&)
     FDreamPipelinePlan Plan;
     FDreamPipelineGPU GPU;
     FString Error;
-    if (!DreamPipelineLanguage::CompileText(TEXT("SamplerSlot.dcs"), Source, Plan, Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("SamplerSlot.dcomp"), Source, Plan, Error))
     {
         AddError(Error);
         return false;
@@ -362,9 +362,9 @@ bool FDreamGroupCountDispatch::RunTest(const FString&)
         }
     })DCS");
     FString Error; FDreamPipelinePlan Plan;
-    TestFalse(TEXT("groups() rejects a plain data buffer"),DreamPipelineLanguage::CompileText(TEXT("Tiles.dcs"),
+    TestFalse(TEXT("groups() rejects a plain data buffer"),DreamPipelineLanguage::CompileText(TEXT("Tiles.dcomp"),
         Text.Replace(TEXT("groups(N)"),TEXT("groups(Keys)")),Plan,Error));
-    if (!TestTrue(TEXT("Compile whole group domains"),DreamPipelineLanguage::CompileText(TEXT("Tiles.dcs"),Text,Plan,Error))) return false;
+    if (!TestTrue(TEXT("Compile whole group domains"),DreamPipelineLanguage::CompileText(TEXT("Tiles.dcomp"),Text,Plan,Error))) return false;
     FDreamPipelineGPU GPU;
     if (!GPU.LoadPlan(Plan,Error)) {AddError(Error); return false;}
     TArray<uint32> Expected;Expected.SetNumZeroed(160);
@@ -406,7 +406,7 @@ bool FDreamGPUCountDispatch::RunTest(const FString&)
     })DCS");
     FString Error;
     FDreamPipelinePlan Plan;
-    if (!DreamPipelineLanguage::CompileText(TEXT("CountTest.dcs"), Text, Plan, Error))
+    if (!DreamPipelineLanguage::CompileText(TEXT("CountTest.dcomp"), Text, Plan, Error))
     {
         AddError(Error);
         return false;
@@ -462,7 +462,7 @@ bool FDreamGPUCountDispatch::RunTest(const FString&)
     }
     // Recompile group layout against previously populated persistent state.
     FDreamPipelinePlan Retuned;
-    if (!DreamPipelineLanguage::CompileText(TEXT("CountTest.dcs"), Text.Replace(TEXT("(64,1,1)"), TEXT("(32,1,1)")), Retuned,
+    if (!DreamPipelineLanguage::CompileText(TEXT("CountTest.dcomp"), Text.Replace(TEXT("(64,1,1)"), TEXT("(32,1,1)")), Retuned,
                                             Error) ||
         !GPU.LoadPlan(Retuned, Error))
     {
@@ -527,7 +527,7 @@ void Reduce(uint3 id : SV_DispatchThreadID, uint3 g : SV_GroupID, uint lane : SV
     })DCS");
     FString Error;
     FDreamPipelineGPU GPU;
-    const FString Path = FPaths::Combine(Dir, TEXT("RawCount.dcs"));
+    const FString Path = FPaths::Combine(Dir, TEXT("RawCount.dcomp"));
     auto Load = [&](const FString& Text, bool Reset = false)
     {
         FDreamPipelinePlan Plan;
@@ -637,7 +637,7 @@ bool FDreamGPUEventSnapshot::RunTest(const FString&)
     auto Load = [&](const FString& Text)
     {
         FDreamPipelinePlan Plan;
-        return DreamPipelineLanguage::CompileText(TEXT("Events.dcs"), Text, Plan, Error) && GPU.LoadPlan(Plan, Error);
+        return DreamPipelineLanguage::CompileText(TEXT("Events.dcomp"), Text, Plan, Error) && GPU.LoadPlan(Plan, Error);
     };
     if (!Load(Source))
     {

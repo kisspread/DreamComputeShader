@@ -2,7 +2,7 @@
 
 UE 5.8.4 · Windows · D3D12 / SM6
 
-独立的规则地面编辑器。一笔可以画道路、擦道路、堆高、压低或整平，结果能保存在关卡中，也能导出为 Static Mesh。管线默认使用 `plugin:Ground.dcs`。用户自定义的笔刷会在下一笔开始前重新检查，也可以手动重新加载。
+独立的规则地面编辑器。一笔可以画道路、擦道路、堆高、压低或整平，结果能保存在关卡中，也能导出为 Static Mesh。管线默认使用 `plugin:Ground.dcomp`。用户自定义的笔刷会在下一笔开始前重新检查，也可以手动重新加载。
 
 ![示例地面](../../../Images/Preview.png)
 
@@ -16,7 +16,7 @@ UE 5.8.4 · Windows · D3D12 / SM6
 
 ## 使用旧版 HLSL 笔刷文件
 
-新建地面默认读取独立 DSL `plugin:Ground.dcs`。如需试用旧接口，可将 [Ground.hlsl](../../../Brushes/Ground.hlsl) 复制到工程的 `Brushes` 目录，再在 Brush File 填 `Brushes/Ground.hlsl`。旧接口的最小高度笔刷只需要一个函数。修改 HLSL 后可以按 **Reload HLSL** 查看编译结果；编译失败会显示诊断，已经能用的笔刷仍可继续工作。
+新建地面默认读取独立 DSL `plugin:Ground.dcomp`。如需试用旧接口，可将 [Ground.hlsl](../../../Brushes/Ground.hlsl) 复制到工程的 `Brushes` 目录，再在 Brush File 填 `Brushes/Ground.hlsl`。旧接口的最小高度笔刷只需要一个函数。修改 HLSL 后可以按 **Reload HLSL** 查看编译结果；编译失败会显示诊断，已经能用的笔刷仍可继续工作。
 
 ```hlsl
 float EditHeight(float oldHeight, float brushWeight, float amountCm)

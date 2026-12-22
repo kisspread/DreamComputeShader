@@ -25,7 +25,7 @@ bool FDreamBundledPipelines::RunTest(const FString&)
     {
         FDreamPipelineGPU Pipeline;
         FString Error;
-        if (!Pipeline.LoadFile(Root / (FString(Preset) + TEXT(".dcs")), Error))
+        if (!Pipeline.LoadFile(Root / (FString(Preset) + TEXT(".dcomp")), Error))
         {
             AddError(FString(Preset) + TEXT(" - ") + Error);
             continue;

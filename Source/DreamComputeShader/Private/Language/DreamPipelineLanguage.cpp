@@ -24,7 +24,12 @@ static bool CheckText(const FString& Filename, const FString& Source, FDreamPipe
 bool CheckFile(const FString& Filename, FDreamPipelinePlan& OutPlan, FDiagnostic& Error, const FCompileOptions& Options)
 {
     const FString File = Options.RestrictedRoot.IsEmpty() ? Sources::Resolve(Filename) : Filename;
-    if (!Options.RestrictedRoot.IsEmpty() && !Sources::IsAllowedFile(File, Options.RestrictedRoot, TEXT("dcs")))
+    if (!FPaths::GetExtension(Filename).Equals(Sources::PipelineExtension, ESearchCase::IgnoreCase))
+    {
+        Error = {ECode::Path, {Filename}, TEXT("Expected a .dcomp pipeline file")};
+        return false;
+    }
+    if (!Options.RestrictedRoot.IsEmpty() && !Sources::IsAllowedFile(File, Options.RestrictedRoot, Sources::PipelineExtension))
     {
         Error = {ECode::Path, {Filename}, TEXT("Invalid pipeline source path")};
         return false;

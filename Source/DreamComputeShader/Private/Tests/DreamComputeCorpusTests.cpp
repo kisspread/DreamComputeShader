@@ -26,14 +26,14 @@ bool FDreamComputeCorpus::RunTest(const FString&)
     }
     struct FCase { const TCHAR* File; const TCHAR* Code; int32 Line; };
     const FCase Cases[] = {
-        {TEXT("Parse.bad.dcs"), TEXT("DCS1002"), 3},
-        {TEXT("Binding.bad.dcs"), TEXT("DCS3004"), 8},
-        {TEXT("Import.bad.dcs"), TEXT("DCS9001"), 5},
-        {TEXT("Access.bad.dcs"), TEXT("DCS3005"), 8},
-        {TEXT("Counter.ok.dcs"), TEXT(""), 0}
+        {TEXT("Parse.bad.dcomp"), TEXT("DCS1002"), 3},
+        {TEXT("Binding.bad.dcomp"), TEXT("DCS3004"), 8},
+        {TEXT("Import.bad.dcomp"), TEXT("DCS9001"), 5},
+        {TEXT("Access.bad.dcomp"), TEXT("DCS3005"), 8},
+        {TEXT("Counter.ok.dcomp"), TEXT(""), 0}
     };
     TArray<FString> Files;
-    IFileManager::Get().FindFiles(Files, *(Root / TEXT("Corpus/*.dcs")), true, false);
+    IFileManager::Get().FindFiles(Files, *(Root / TEXT("Corpus/*.dcomp")), true, false);
     TestEqual(TEXT("Every fixture has an expectation"), Files.Num(), int32(UE_ARRAY_COUNT(Cases)));
     FDreamPipelinePlan Plan;
     DreamCompute::FDiagnostic Diagnostic;
@@ -48,7 +48,7 @@ bool FDreamComputeCorpus::RunTest(const FString&)
             TestTrue(Item.File, Diagnostic.Span.Column > 0);
         }
     }
-    if (!DreamCompute::CheckFile(TEXT("plugin:Basics/Hello.dcs"), Plan, Diagnostic)) return false;
+    if (!DreamCompute::CheckFile(TEXT("plugin:Basics/Hello.dcomp"), Plan, Diagnostic)) return false;
     TArray<FString> Lines;
     Plan.Dump().ParseIntoArrayLines(Lines);
     Lines.RemoveAll([](const FString& S) { return S.StartsWith(TEXT("program ")) || S.StartsWith(TEXT("layout ")); });
@@ -76,7 +76,7 @@ struct FWatch : public IAutomationLatentCommand
     {
         Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectIntermediateDir() /
             (TEXT("DcsWatch-") + FGuid::NewGuid().ToString()));
-        Unit = Dir / TEXT("Watch.dcs");
+        Unit = Dir / TEXT("Watch.dcomp");
         Kernel = Dir / TEXT("Fill.hlsl");
     }
     ~FWatch()

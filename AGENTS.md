@@ -1,6 +1,6 @@
 # DreamComputeShader contributor and agent guide
 
-This UE 5.8 plugin runs stateful GPU programs from `.dcs` sources. Work in the correct repository. A project may use an engine-level installation, and it may not contain a local Plugins directory at all.
+This UE 5.8 plugin runs stateful GPU programs from `.dcomp` sources. Work in the correct repository. A project may use an engine-level installation, and it may not contain a local Plugins directory at all.
 
 ## Authoring a program
 

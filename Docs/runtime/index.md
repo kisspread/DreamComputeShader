@@ -9,7 +9,7 @@ An actor owns a simulation clock and bindings. Its source can outlive individual
 3. On the game thread, supply a named invocation. The render thread translates it into Render Dependency Graph passes, including indirect argument construction and counter clamping when necessary.
 4. A state resource retains its contents between invocations. A temp resource has an invocation-local lifetime. Mesh and instance consumers use GPU-resident buffers. Event outputs read back only when requested.
 
-The actor path shares a program for the same resolved source and batch size within the running process. The registry holds weak references. Resources are released when the last instance and queued work let go. Editor directory watches cover the importing .dcs and external HLSL. An edit is coalesced before checking. The runtime game has no periodic source reparse. Native callers can use LoadSharedFile for one-shot acquisition of shared code, CreateInstance for more state, AdoptProgram to switch a compatible program, or LoadFile for a fresh read. Native callers decide when to adopt a new revision.
+The actor path shares a program for the same resolved source and batch size within the running process. The registry holds weak references. Resources are released when the last instance and queued work let go. Editor directory watches cover the importing .dcomp and external HLSL. An edit is coalesced before checking. The runtime game has no periodic source reparse. Native callers can use LoadSharedFile for one-shot acquisition of shared code, CreateInstance for more state, AdoptProgram to switch a compatible program, or LoadFile for a fresh read. Native callers decide when to adopt a new revision.
 
 ## Clock
 

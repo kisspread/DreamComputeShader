@@ -244,7 +244,7 @@ def main():
         else:
             raise AssertionError("Town did not initialize in PIE")
         town=towns[0]
-        assert str(town.get_editor_property("pipeline_file"))=="plugin:MedievalTown.dcs"
+        assert str(town.get_editor_property("pipeline_file"))=="plugin:MedievalTown.dcomp"
         houses,walls,report=baseline(town)
         before=read(town,"HouseShells")
         for _ in range(5): yield

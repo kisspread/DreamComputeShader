@@ -18,7 +18,7 @@ UTextureRenderTarget2D* MakeSurfaceTarget(UObject* Owner,FIntPoint Size,FLinearC
 
 ADreamGridSurface::ADreamGridSurface()
 {
-    PipelineFile=TEXT("plugin:ShallowBasin.dcs");
+    PipelineFile=TEXT("plugin:ShallowBasin.dcomp");
     FixedStepHz=60;
     Grid=CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Sheet"));
     Grid->SetupAttachment(RootComponent);

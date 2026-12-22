@@ -15,15 +15,17 @@ function Invoke-DcsCase([string[]]$Options,[int]$Code=0) {
 }
 $info=Invoke-DcsCase @('info')
 if (!$info.editor -or $info.plugin -ne 'DreamComputeShader') {throw 'Offline info failed'}
-$hello='plugin:Basics/Hello.dcs'
+$hello='plugin:Basics/Hello.dcomp'
 $plan=Invoke-DcsCase @('dump',$hello)
 if (!$plan.ok -or $plan.data.deviceValidated -or $plan.data.resources[0].capacity -ne 65 -or $plan.text -notmatch 'WriteValues') {
     throw 'Plan mismatch'
 }
-$bad=Invoke-DcsCase @('check',"$root/Tests/Corpus/Binding.bad.dcs") 1
+$bad=Invoke-DcsCase @('check',"$root/Tests/Corpus/Binding.bad.dcomp") 1
 $d=$bad.diagnostics[0]
 if ($d.code -ne 'DCS3004' -or $d.line -ne 8 -or !$d.hint) {throw "Binding diagnostic mismatch: $d"}
-$missing=Invoke-DcsCase @('check','plugin:Basics/DoesNotExist.dcs') 1
+$wrongType=Invoke-DcsCase @('check','plugin:SeedCrowd.hlsl') 2
+if ($wrongType.diagnostics[0].code -ne 'DCS9002') {throw 'Expected a .dcomp source extension check'}
+$missing=Invoke-DcsCase @('check','plugin:Basics/DoesNotExist.dcomp') 1
 if ($missing.diagnostics[0].code -ne 'DCS9001') {throw 'Missing file diagnostic mismatch'}
 $all=Invoke-DcsCase @('check','-All')
 if (!$all.ok -or $all.data.checked -lt 21) {throw 'Missing built-in pipeline checks'}

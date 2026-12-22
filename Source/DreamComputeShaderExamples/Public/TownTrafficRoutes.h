@@ -2,7 +2,7 @@
 
 #include "MedievalTownRules.h"
 
-// Matches RouteNode in Villagers.dcs. Positions are in town-local centimetres.
+// Matches RouteNode in Villagers.dcomp. Positions are in town-local centimetres.
 struct FTownTrafficNode
 {
     FVector4f Site; // road surface XYZ; -1 west bank, 0 river, +1 east bank

@@ -30,7 +30,7 @@ if ($NoCompileUAT) {$opts=@('-NoCompile','-NoCompileUAT')+$opts}
 if ($LASTEXITCODE) {throw "BuildCookRun failed ($LASTEXITCODE)"}
 $binary=Join-Path $out "Stage/Windows/$projectName/Binaries/Win64/$projectName.exe"
 if (!(Test-Path -LiteralPath $binary -PathType Leaf)) {throw "Staged game not found: $binary"}
-foreach ($source in @('Crowd.dcs','SeedCrowd.hlsl')) {
+foreach ($source in @('Crowd.dcomp','SeedCrowd.hlsl')) {
     if (!(Get-ChildItem "$out/Stage" -Recurse -Filter $source -File)) {throw "Missing staged file $source"}
 }
 $log="$out/Smoke.log"

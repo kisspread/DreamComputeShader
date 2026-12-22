@@ -4,6 +4,7 @@
 
 ### Authoring
 
+- Dream Compute programs use the `.dcomp` extension across the runtime, inspector, CLI, MCP and packaging. The plugin and command names are unchanged.
 - Added project and enabled-plugin source discovery under DreamSource/Compute, with a configurable project root and compatibility for old DCS paths.
 - Added a Tools menu inspector for static plans, HLSL checks, small GPU probes and project-owned starter files.
 - Added a host-independent PowerShell driver and a protocol 1 endpoint for dream-mcp. The compute tool declares 12 actions. The server also supplies help and reference.
@@ -28,4 +29,4 @@ See [compatibility](Docs/guides/compatibility.md) before moving a 0.2 project. O
 
 ## 0.2
 
-Initial .dcs execution plans, persistent buffers, indirect work, scene output and editor-hosted examples. Historical [test notes](Docs/history/PipelineValidation.md) describe the configurations used at that time.
+Initial .dcomp execution plans, persistent buffers, indirect work, scene output and editor-hosted examples. Historical [test notes](Docs/history/PipelineValidation.md) describe the configurations used at that time.

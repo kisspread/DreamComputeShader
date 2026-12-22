@@ -50,7 +50,7 @@ public:
 
     /** An absolute filename or a path relative to the project. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Dream Ground|Shader")
-    FString BrushFile = TEXT("plugin:Ground.dcs");
+    FString BrushFile = TEXT("plugin:Ground.dcomp");
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category="Dream Ground|Shader")
     FString LastBrushError;
