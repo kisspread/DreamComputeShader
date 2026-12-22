@@ -1,5 +1,5 @@
 #include "DreamCisternDock.h"
-#include "DreamCisternLab.h"
+#include "DreamCisternComponent.h"
 #include "DreamCisternProps.h"
 #include "DreamCisternRuntime.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -33,14 +33,15 @@ struct FSpillDetail
     }
 };
 
-void FCisternDock::Install(ADreamCisternLab& Lab)
+void FCisternDock::Install(ADreamReservoirDevice& Lab)
 {
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
     View=MakeShared<FSpillDetail>();
     auto& D=*View;
     auto Make=[&](int Order=0)
     {
         auto* Part=NewObject<UProceduralMeshComponent>(&Lab,NAME_None,RF_Transient|RF_DuplicateTransient);
-        Lab.Parts.Add(Part);
+        Device.Parts.Add(Part);
         Part->SetupAttachment(Lab.GetRootComponent());
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetCastShadow(Order==0);
@@ -58,7 +59,7 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
     Wheel->SetRelativeLocation(Origin+FVector(88,22,64));
     D.Reserve=Make(1);
     D.Reserve->SetRelativeLocation(Origin+FVector(0,0,45));
-    DreamCistern::BuildTankLiquid(D.Reserve,Lab.Liquids[0],Lab.Liquids[1]);
+    DreamCistern::BuildTankLiquid(D.Reserve,Device.Liquids[0],Device.Liquids[1]);
     // Shared unit jets are stretched between the pipe tip and the current
     // waterline. Only delivered quantities drive their cross-sectional area.
     for(int n=0;n<2;++n)
@@ -67,7 +68,7 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
         auto* Wet=UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr,TEXT("/DreamComputeShader/Examples/PipelineLab/Cistern/M_Liquid.M_Liquid")),&Lab);
         Wet->SetScalarParameterValue(TEXT("Kind"),2);
         Wet->SetVectorParameterValue(TEXT("Hit"),FLinearColor(.5f,.5f,.92f,0));
-        Lab.Liquids.Add(Wet);
+        Device.Liquids.Add(Wet);
         DreamCistern::BuildCisternDisc(D.Ripple[n],Wet);
         D.Fill[n]=Make(3);
         DreamCistern::FDynamicWaterMesh Column;
@@ -82,7 +83,7 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
             if(j && k)Column.Quad(i-18,i-1,i,i-17);
         }
         Column.Apply(D.Fill[n]);
-        D.Fill[n]->SetMaterial(0,Lab.Liquids[3]);
+        D.Fill[n]->SetMaterial(0,Device.Liquids[3]);
     }
     D.Cargo=Make(); D.Rotor=Make();
     BuildReclaimWorks(Make(),D.Cargo,D.Rotor,Plant);
@@ -94,7 +95,7 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
     if(Spray && D.Impact.LoadFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Reclaim/Impact.dcs"),Lab.PipelineError))
     {
         D.Atlas=NewObject<UTextureRenderTarget2D>(&Lab,NAME_None,RF_Transient);
-        Lab.DetailAtlas=D.Atlas;
+        Device.DetailAtlas=D.Atlas;
         D.Atlas->bSupportsUAV=true;
         D.Atlas->AddressX=D.Atlas->AddressY=TA_Clamp;
         D.Atlas->Filter=TF_Nearest;
@@ -102,7 +103,7 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
         D.Atlas->InitCustomFormat(128,64,PF_FloatRGBA,true);
         D.Atlas->UpdateResourceImmediate(true);
         auto* Mat=UMaterialInstanceDynamic::Create(Spray,&Lab);
-        Lab.Liquids.Add(Mat);
+        Device.Liquids.Add(Mat);
         Mat->SetTextureParameterValue(TEXT("Cloud"),D.Atlas);
         DreamCistern::FDynamicWaterMesh Sprites;
         for(int32 i=0;i<8192;++i)
@@ -129,11 +130,12 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
     }
     Reset(Lab);
 }
-void FCisternDock::Reset(ADreamCisternLab& Lab)
+void FCisternDock::Reset(ADreamReservoirDevice& Lab)
 {
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
     auto& D=*View;
     Lab.ResetWater();
-    auto& M=Lab.Runtime->Model;
+    auto& M=Device.Runtime->Model;
     Initial=M.Initial;
     bRemote=false; DetailSteps=FloorSteps=0;
     Effluent=InAir=InTray=InPots=Flow=Captured=CrateZ=Travel=0;
@@ -142,39 +144,44 @@ void FCisternDock::Reset(ADreamCisternLab& Lab)
     D.Mist->SetVisibility(false);
     Lab.SetActorHiddenInGame(false);
 }
-void FCisternDock::SetRemote(ADreamCisternLab& Lab,bool Far)
+void FCisternDock::SetRemote(ADreamReservoirDevice& Lab,bool Far)
 {
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
     if(Far==bRemote)return;
-    auto& R=*Lab.Runtime;
+    auto& R=*Device.Runtime;
     R.Model.ChangeResolution(Far);
     bRemote=Far;
     R.Effects.Clear();
     View->bCold=true;View->Active=View->Debt=0;
     Lab.SetActorHiddenInGame(Far);
-    if(!Far) Lab.UpdateFloor(0,true);
+    if(!Far) Device.UpdateFloor(0,true);
 }
-double FCisternDock::Accept(ADreamCisternLab& Lab,double Litres)
+double FCisternDock::Accept(ADreamReservoirDevice& Lab,double Litres)
 {
-    auto& M=Lab.Runtime->Model;
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
+    auto& M=Device.Runtime->Model;
     auto& T=M.Tanks[0];
     const double L=FMath::Clamp(Litres,0.,FMath::Max(0.,T.MaxWater()-T.Water));
     T.Water+=L;M.Added+=L;
     return L;
 }
-double FCisternDock::OnSite(const ADreamCisternLab& Lab) const
+double FCisternDock::OnSite(const ADreamReservoirDevice& Lab) const
 {
-    const auto& M=Lab.Runtime->Model;
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
+    const auto& M=Device.Runtime->Model;
     return M.Accounted()-M.Drained-M.OverEdge;
 }
-void FCisternDock::Drag(ADreamCisternLab& Lab,int32 Pot,FVector2D Point)
+void FCisternDock::Drag(ADreamReservoirDevice& Lab,int32 Pot,FVector2D Point)
 {
-    auto& M=Lab.Runtime->Model;
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
+    auto& M=Device.Runtime->Model;
     M.Held=Pot;
     if(Pot>0 && Pot<DreamCistern::VesselCount) M.MovePot(Pot,Point);
 }
-void FCisternDock::Step(ADreamCisternLab& Lab)
+void FCisternDock::Step(ADreamReservoirDevice& Lab)
 {
-    auto& R=*Lab.Runtime;
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
+    auto& R=*Device.Runtime;
     auto& M=R.Model;
     auto& D=*View;
     M.Target=FMath::Clamp(double(Lab.Valve),0.,1.);
@@ -208,14 +215,15 @@ void FCisternDock::Step(ADreamCisternLab& Lab)
     D.Position.Y=FMath::Clamp(D.Position.Y,-166.,166.);
     Travel=FVector2D::Distance(D.Position,FVector2D(105,-66));
 }
-void FCisternDock::Present(ADreamCisternLab& Lab,double Dt,double Reservoir,double ToSource,double ToReserve,bool Pumping,bool High)
+void FCisternDock::Present(ADreamReservoirDevice& Lab,double Dt,double Reservoir,double ToSource,double ToReserve,bool Pumping,bool High)
 {
+    auto& Device = *CastChecked<UDreamCisternComponent>(Lab.GetReservoir());
     auto& D=*View;
-    auto& M=Lab.Runtime->Model;
+    auto& M=Device.Runtime->Model;
     if(bRemote)return;
     if(Dt>0)
     {
-        Lab.Present(Dt);
+        Device.Present(Dt);
         InTray=M.Grid.Volume();
     }
     D.Reserve->SetVisibility(Reservoir>.02);

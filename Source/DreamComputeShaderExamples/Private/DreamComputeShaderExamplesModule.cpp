@@ -1,4 +1,8 @@
 #include "Modules/ModuleManager.h"
+#include "Features/IModularFeatures.h"
+#include "Cistern/DreamCisternComponent.h"
+#include "DreamWatershed.h"
+#include "Materials/MaterialInterface.h"
 
 #if WITH_EDITOR
 #include "DreamMedievalTown.h"
@@ -95,10 +99,36 @@ public:
 };
 #endif
 
-class FDreamComputeShaderExamplesModule : public IModuleInterface
+#if !UE_BUILD_SHIPPING
+namespace DreamComputePackage { void Register(); void Unregister(); }
+#endif
+
+class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDreamWaterProvider
 {
+    virtual UClass* ReservoirClass() const override { return UDreamCisternComponent::StaticClass(); }
+    virtual UClass* FlowClass() const override { return ADreamWatershed::StaticClass(); }
+
+    virtual bool InitializeBed(ADreamGridSurface& Surface, UMaterialInterface* Terrain, FString& Error) const override
+    {
+        auto& Reach = *CastChecked<ADreamWatershed>(&Surface);
+        Reach.TerrainMaterial = Terrain;
+        Reach.bUseBakedInitial = false;
+        if (Reach.ResetPipeline() && Reach.RecaptureTerrain() && Reach.RestartReach(true)) return true;
+        Error = Reach.RiverMessage + TEXT(" ") + Reach.LastError;
+        return false;
+    }
+
+    virtual float SampleBed(const ADreamGridSurface& Surface, FVector2D Point) const override
+    {
+        return CastChecked<ADreamWatershed>(&Surface)->SampleBedLocal(Point);
+    }
+
     void StartupModule() override
     {
+        IModularFeatures::Get().RegisterModularFeature(Feature(), this);
+#if !UE_BUILD_SHIPPING
+        DreamComputePackage::Register();
+#endif
 #if WITH_EDITOR
         if (GIsEditor) FEditorModeRegistry::Get().RegisterMode<FTownBrushMode>(TEXT("EM_DreamTown"),
             NSLOCTEXT("DreamTown","BrushMode","Town Brush"),FSlateIcon(),false);
@@ -106,6 +136,10 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface
     }
     void ShutdownModule() override
     {
+#if !UE_BUILD_SHIPPING
+        DreamComputePackage::Unregister();
+#endif
+        IModularFeatures::Get().UnregisterModularFeature(Feature(), this);
 #if WITH_EDITOR
         if (GIsEditor) FEditorModeRegistry::Get().UnregisterMode(TEXT("EM_DreamTown"));
 #endif

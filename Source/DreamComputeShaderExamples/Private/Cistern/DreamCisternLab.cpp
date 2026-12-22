@@ -1,4 +1,6 @@
 #include "DreamCisternLab.h"
+#include "DreamCisternComponent.h"
+#include "DreamCisternDock.h"
 #include "DreamCisternProps.h"
 #include "DreamCisternRuntime.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -13,28 +15,29 @@
 #include "RHI.h"
 #include "UnrealClient.h"
 
-ADreamCisternLab::ADreamCisternLab()
+bool UDreamCisternComponent::IsReady() const { return Runtime && Runtime->bReady; }
+
+TSharedPtr<IDreamWaterCircuit> UDreamCisternComponent::CreateCircuit()
 {
-    PrimaryActorTick.bCanEverTick=true;
-    PrimaryActorTick.TickGroup=TG_PostUpdateWork;
-    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Tray")));
+    return MakeShared<FCisternDock>();
 }
 
-void ADreamCisternLab::Setup()
+void UDreamCisternComponent::Setup()
 {
     Runtime=MakeShared<FCisternRuntime>();
+    if (auto* Example = Cast<ADreamCisternLab>(GetOwner())) Example->Runtime = Runtime;
     auto& R=*Runtime;
     const TCHAR* Args=FCommandLine::Get();
-    FParse::Value(Args,TEXT("CisternCount="),TankCount);
-    TankCount=FMath::Clamp(TankCount,1,DreamCistern::MaxTanks);
+    FParse::Value(Args,TEXT("CisternCount="),Device().TankCount);
+    Device().TankCount=FMath::Clamp(Device().TankCount,1,DreamCistern::MaxTanks);
     R.bPerf=FParse::Param(Args,TEXT("CisternPerf"));
-    bBypass |= FParse::Param(Args,TEXT("CisternBypass"));
-    R.Model.Reset(TankCount,bBypass);
+    Device().bBypass |= FParse::Param(Args,TEXT("CisternBypass"));
+    R.Model.Reset(Device().TankCount,Device().bBypass);
     auto Part=[this](bool Shadow,int Priority=0)
     {
-        auto* M=NewObject<UProceduralMeshComponent>(this,NAME_None,RF_Transient|RF_DuplicateTransient);
+        auto* M=NewObject<UProceduralMeshComponent>(GetOwner(),NAME_None,RF_Transient|RF_DuplicateTransient);
         Parts.Add(M);
-        M->SetupAttachment(RootComponent);
+        M->SetupAttachment(GetOwner()->GetRootComponent());
         M->SetCastShadow(Shadow);
         M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         M->SetCanEverAffectNavigation(false);
@@ -53,8 +56,8 @@ void ADreamCisternLab::Setup()
     auto* Sheet=Material(TEXT("M_Flood"));
     if(!Metal || !Glass || !Fluid || !Sheet)
     {
-        PipelineError=TEXT("Run Scripts/BuildCistern.py to build the Cistern example.");
-        UE_LOG(LogTemp,Error,TEXT("%s"),*PipelineError);
+        Device().PipelineError=TEXT("Run Scripts/BuildCistern.py to build the Cistern example.");
+        UE_LOG(LogTemp,Error,TEXT("%s"),*Device().PipelineError);
         return;
     }
     for(int i=0;i<=4;++i)
@@ -92,7 +95,7 @@ void ADreamCisternLab::Setup()
         DreamCistern::BuildCisternDisc(R.Surfaces[i],Face);
     }
     R.Jet=Part(false,3);
-    R.Effects.Setup(R.Jet,Liquids[3],Liquids[4],TankCount);
+    R.Effects.Setup(R.Jet,Liquids[3],Liquids[4],Device().TankCount);
     R.Ground=Part(false);
     auto Target=[this]()
     {
@@ -117,31 +120,31 @@ void ADreamCisternLab::Setup()
     ReloadWater();
     if (R.bPerf && !FParse::Param(Args,TEXT("CisternIdle")))
     {
-        Valve=1;
+        Device().Valve=1;
         R.Model.Target=1;
         // All captures start with a fully wet zone and active jets. Run only the CPU model for warm-up.
         for(int i=0;i<600;++i) R.Model.Step();
     }
     Present(0);
-    UE_LOG(LogTemp,Display,TEXT("CISTERN_READY tanks=%d tray=128x80 water=%.3f L"),TankCount,R.Model.Initial);
+    UE_LOG(LogTemp,Display,TEXT("CISTERN_READY tanks=%d tray=128x80 water=%.3f L"),Device().TankCount,R.Model.Initial);
 }
 
-void ADreamCisternLab::ReloadWater()
+void UDreamCisternComponent::ReloadWater()
 {
     if(!Runtime || !Runtime->bReady) return;
     auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if(!Plugin) return;
     const FString Path=Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Cistern/Cistern.dcs");
-    if (!Runtime->Pipeline.LoadFile(Path,PipelineError))
+    if (!Runtime->Pipeline.LoadFile(Path,Device().PipelineError))
     {
-        UE_LOG(LogTemp,Error,TEXT("CISTERN_COMPILE_FAILED %s"),*PipelineError);
+        UE_LOG(LogTemp,Error,TEXT("CISTERN_COMPILE_FAILED %s"),*Device().PipelineError);
         return;
     }
     Runtime->bLogged=false;
     UE_LOG(LogTemp,Display,TEXT("CISTERN_COMPILED %s"),*Runtime->Pipeline.GetPlan()->ProgramHash);
 }
 
-void ADreamCisternLab::UpdateFloor(double Delta,bool bReset)
+void UDreamCisternComponent::UpdateFloor(double Delta,bool bReset)
 {
     auto& R=*Runtime;
     if(!R.Pipeline.GetPlan()) return;
@@ -170,8 +173,8 @@ void ADreamCisternLab::UpdateFloor(double Delta,bool bReset)
     Batch.Add(MoveTemp(Call));
     if(!R.Pipeline.ExecuteBatch(MoveTemp(Batch),Error))
     {
-        if(PipelineError!=Error) UE_LOG(LogTemp,Error,TEXT("CISTERN_FAILED %s"),*Error);
-        PipelineError=Error;
+        if(Device().PipelineError!=Error) UE_LOG(LogTemp,Error,TEXT("CISTERN_FAILED %s"),*Error);
+        Device().PipelineError=Error;
         return;
     }
     if(!bReset)
@@ -185,7 +188,7 @@ void ADreamCisternLab::UpdateFloor(double Delta,bool bReset)
     }
 }
 
-void ADreamCisternLab::Present(double Delta)
+void UDreamCisternComponent::Present(double Delta)
 {
     auto& R=*Runtime;
     for(int i=0;i<R.Tanks.Num();++i)
@@ -213,47 +216,42 @@ void ADreamCisternLab::Present(double Delta)
     R.Effects.Render(R.Jet,R.Model);
 }
 
-void ADreamCisternLab::ResetWater()
+void UDreamCisternComponent::ResetWater()
 {
     if(!Runtime || !Runtime->bReady) return;
     auto& R=*Runtime;
-    R.Model.Reset(R.Tanks.Num(),bBypass);
+    R.Model.Reset(R.Tanks.Num(),Device().bBypass);
     R.Effects.Clear();
     R.Accumulator=R.FloorCache=R.DroppedSeconds=R.Cooldown=0;
     R.bSleeping=true;
-    Valve=0;
-    bSupply=bDrain=bPaused=false;
+    Device().Valve=0;
+    Device().bSupply=Device().bDrain=Device().bPaused=false;
     UpdateFloor(0,true);
     Present(0);
 }
 
-double ADreamCisternLab::StoredLiters() const {return Runtime ? Runtime->Model.Tanks[0].Water:0;}
-double ADreamCisternLab::FloorLiters() const {return Runtime ? Runtime->Model.Grid.Volume():0;}
-double ADreamCisternLab::ContainerLiters(int32 Index) const
+double UDreamCisternComponent::StoredLiters() const {return Runtime ? Runtime->Model.Tanks[0].Water:0;}
+double UDreamCisternComponent::FloorLiters() const {return Runtime ? Runtime->Model.Grid.Volume():0;}
+double UDreamCisternComponent::ContainerLiters(int32 Index) const
 {
     return Runtime && Index>=0 && Index<DreamCistern::VesselCount ? Runtime->Model.Pots[Index].Water:0;
 }
-double ADreamCisternLab::BalanceErrorLiters() const {return Runtime ? Runtime->Model.Error():0;}
-FVector ADreamCisternLab::ContainerLocation(int32 Index) const
+double UDreamCisternComponent::BalanceErrorLiters() const {return Runtime ? Runtime->Model.Error():0;}
+FVector UDreamCisternComponent::ContainerLocation(int32 Index) const
 {
     if(!Runtime || Index<0 || Index>=DreamCistern::VesselCount) return FVector::ZeroVector;
     const auto& V=Runtime->Model.Pots[Index];
-    return GetActorTransform().TransformPosition(FVector(V.Pos,V.Bottom));
+    return GetOwner()->GetActorTransform().TransformPosition(FVector(V.Pos,V.Bottom));
 }
 
-void ADreamCisternLab::Tick(float Delta)
+void UDreamCisternComponent::Advance(float Delta)
 {
-    Super::Tick(Delta);
-    if(!FApp::CanEverRender() || GUsingNullRHI || GetNetMode()==NM_DedicatedServer ||
-        (!GetWorld()->IsGameWorld() && GetWorld()->WorldType!=EWorldType::Editor)) return;
-    if(!Runtime) Setup();
     auto& R=*Runtime;
-    if(!R.bReady || DriveCircuit(Delta) || bPaused) return;
     const double Start=FPlatformTime::Seconds();
     auto& M=R.Model;
-    M.Target=FMath::Clamp(double(Valve),0.,1.);
-    M.bMains=bSupply;
-    M.bDrain=bDrain;
+    M.Target=FMath::Clamp(double(Device().Valve),0.,1.);
+    M.bMains=Device().bSupply;
+    M.bDrain=Device().bDrain;
     const double MaxDelta=DreamCistern::Dt*6;
     R.DroppedSeconds+=FMath::Max(0.,R.Accumulator+Delta-MaxDelta);
     R.Accumulator=FMath::Min(MaxDelta,R.Accumulator+Delta);
@@ -301,4 +299,22 @@ void ADreamCisternLab::Tick(float Delta)
                 R.Tanks.Num(),R.Timings[149],R.Timings[284],R.Updates,M.Error(),R.DroppedSeconds);
         }
     }
+}
+
+double UDreamCisternComponent::OutletLitersPerSecond() const
+{
+    return IsReady() && !Runtime->Model.Tanks.IsEmpty() ? Runtime->Model.Tanks[0].Rate : 0;
+}
+
+bool UDreamCisternComponent::TryGetImpact(FVector& WorldPoint, float& LitersPerSecond) const
+{
+    if (!IsReady() || Runtime->Model.bRemote || Device().bPaused || (Runtime->bSleeping && Runtime->Model.Tanks[0].Rate <= 0))
+        return false;
+    const DreamCistern::FImpact* Best = nullptr;
+    for (const auto& Hit : Runtime->Model.Impacts)
+        if (Hit.Lane == 0 && (!Best || Hit.Liters > Best->Liters)) Best = &Hit;
+    if (!Best || Best->Liters <= 0) return false;
+    WorldPoint = Device().GetActorTransform().TransformPosition(Best->Point);
+    LitersPerSecond = float(Best->Liters / DreamCistern::Dt);
+    return true;
 }

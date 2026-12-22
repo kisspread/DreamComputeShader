@@ -1,6 +1,7 @@
 """Exercise filling, cascading, float response and the closed-valve tail in PIE."""
 from pathlib import Path
 import json
+import os
 import unreal as u
 
 levels = u.get_editor_subsystem(u.LevelEditorSubsystem)
@@ -73,7 +74,7 @@ def tick(dt):
                                  if name in u.PluginBlueprintLibrary.get_enabled_plugin_names()]
             result["sources"] = [str(s) for s in u.get_editor_subsystem(u.ContentBrowserDataSubsystem).get_active_data_sources()]
             assert len(result["plugins"])==3 and "AssetData" in result["sources"]
-            folder = Path(u.Paths.project_saved_dir())/"Validation"/"Cistern"
+            folder = Path(os.environ.get("DCS_VALIDATION_DIR", Path(u.Paths.project_saved_dir()) / "Validation"))/"Cistern"
             folder.mkdir(parents=True,exist_ok=True)
             (folder/"PIE.json").write_text(json.dumps(result, indent=2)+"\n")
             u.log("CISTERN_PIE_OK " + json.dumps(result))
