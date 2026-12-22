@@ -20,6 +20,8 @@
 - Added Hello, Ripple and Mark, now included alongside all original pipelines in the preset checks.
 - Split the language front end, device backend, runtime, scene adapters, per-scene code, builders, tests and historical material into dedicated directories.
 - Added portable source checks, corpus fixtures, a deterministic staging list and a packaged Crowd test for map overrides and source defaults.
+- Included the language test fixtures and packaging rules in the plugin distribution. The build verifies the output against the tracked input files. The game source list excludes the fixtures.
+- The joint MCP test now fails on dropped UE HTTP responses and removes successful test workspaces and previews by default.
 - Added the companion Dream Waterworks integration in the ZerolUe host. See [integration](Docs/integration/index.md) for its dependencies.
 
 See [compatibility](Docs/guides/compatibility.md) before moving a 0.2 project. Original code and original example assets are MIT licensed. See [credits](THIRD_PARTY.md).

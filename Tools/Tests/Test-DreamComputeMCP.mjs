@@ -1,5 +1,5 @@
 // An isolated client for a real UE workspace. Requires a built checkout of dream-mcp.
-// node Test-DreamComputeMCP.mjs <dream-mcp> <project.uproject> <engine root> [headless|render] [--joint]
+// node Test-DreamComputeMCP.mjs <dream-mcp> <project.uproject> <engine root> [headless|render] [--joint] [--docs] [--keep-reports]
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -15,6 +15,22 @@ const root = path.dirname(path.resolve(project));
 const temp=path.join(root,'Intermediate/DreamSource/Compute/MCP');
 await fs.mkdir(temp,{recursive:true});
 const home=await fs.mkdtemp(path.join(temp,'test-'));
+const previewDir=path.join(root,'Saved/DreamMCP/artifacts');
+const existingImages=new Set(await fs.readdir(previewDir).catch(e=>{
+    if(e.code!=='ENOENT')throw e;
+    return [];
+}));
+const newImages=[];
+async function readPreview(result) {
+    const relative=result.artifacts[0].path;
+    assert.match(relative,/^Saved\/DreamMCP\/artifacts\/compute-[a-f0-9]{32}\.png$/i);
+    assert(!existingImages.has(path.basename(relative)), 'Reused preview path');
+    const filename=path.join(root,relative);
+    const png=await fs.readFile(filename);
+    assert(png.length>4096 && png.readUInt32BE(0)===0x89504e47);
+    newImages.push({filename,png});
+    return png;
+}
 const client = new Client({ name:'dcs-acceptance',version:'1.0.0' });
 const transport = new StdioClientTransport({
     command:process.execPath, args:[cli], cwd:root, stderr:'pipe',
@@ -90,9 +106,7 @@ try{
             assert.equal(compare.data.equal,true);
             const image=await dcs('preview',{file:'plugin:Basics/Ripple.dcs',steps:30});
             assert.equal(image.data.width,256);
-            assert(image.artifacts[0].path.startsWith('Saved/DreamMCP/artifacts/compute-'));
-            const png=await fs.readFile(path.join(root,image.artifacts[0].path));
-            assert(png.length>4096 && png.readUInt32BE(0)===0x89504e47);
+            const png=await readPreview(image);
             console.log('image',image.artifacts[0].path,png.length);
             const sample={file:'plugin:Basics/Ripple.dcs',session:'dcs-smoke'};
             const before=await dcs('reset',sample);
@@ -106,6 +120,7 @@ try{
             console.log('timing',JSON.stringify(profile.data));
             assert(profile.data.gpuTimestampAvailable && profile.data.gpuMs>0);
             const plotted=await dcs('preview',{file:'plugin:Crowd.dcs',resource:'Instances',steps:12});
+            await readPreview(plotted);
             console.log('instances',plotted.artifacts[0].path);
             await dcs('step',{file:'plugin:Ground.dcs'},false);
         }
@@ -116,4 +131,25 @@ try{
     finally {await client.close();}
 }
 assert(!/host pid \d+ exited with (?!0\b)/.test(log), 'Nonzero UE host exit. Inspect logs in '+home);
+// A successful tool call can hide a timed-out hello sent before the first UE tick.
+const logs=path.join(home,'logs');
+const hostLogs=(await fs.readdir(logs)).filter(name=>/-host-\d+\.log$/.test(name));
+assert(hostLogs.length, 'Expected an owned host log in '+home);
+for (const name of hostLogs) {
+    const body=await fs.readFile(path.join(logs,name),'utf8');
+    assert(!body.includes('httpserver.socket_send_failure'), 'UE HTTP send failed. Inspect '+path.join(logs,name));
+}
+if (!opts.includes('--keep-reports')) {
+    // Keep unrelated artifacts, modified previews and failed workspaces for inspection.
+    for (const {filename,png} of newImages) {
+        if ((await fs.lstat(filename)).isFile() && (await fs.readFile(filename)).equals(png))
+            await fs.unlink(filename);
+    }
+    for (const name of hostLogs) await fs.unlink(path.join(logs,name));
+    await fs.unlink(path.join(home,'workspaces.json'));
+    for (const dir of [logs,path.join(home,'locks'),home]) {
+        try { await fs.rmdir(dir); }
+        catch (e) { if (!['ENOENT','ENOTEMPTY'].includes(e.code)) throw e; }
+    }
+}
 console.log('PASS',mode,opts.join(' '));

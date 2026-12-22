@@ -57,6 +57,17 @@ if (!$meta.Contains('EnabledByDefault')) {
     $meta|ConvertTo-Json -Depth 24 |Set-Content -LiteralPath $descriptor -Encoding utf8NoBOM
 }
 & "$root/Tools/Tests/Test-DcsRepository.ps1" -PluginRoot $destination -Distribution
+# Validate the materialized distribution against its isolated input. UAT rewrites only
+# the descriptor. Missing diagnostic fixtures or a linked manual must fail this build.
+foreach ($file in Get-ChildItem -LiteralPath $export -Recurse -File -Force) {
+    $rel=[IO.Path]::GetRelativePath($export,$file.FullName)
+    if ($rel -eq 'DreamComputeShader.uplugin') {continue}
+    $copy=Join-Path $destination $rel
+    if (!(Test-Path -LiteralPath $copy -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+        throw "Missing or changed distribution file: $rel"
+    }
+}
 foreach ($name in 'DreamComputeShader','DreamComputeShaderExamples','DreamComputeShaderEditor') {
     if (!(Test-Path -LiteralPath "$destination/Binaries/Win64/UnrealEditor-$name.dll")) {throw "Missing DLL: $name"}
 }

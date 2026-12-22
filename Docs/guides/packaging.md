@@ -12,6 +12,8 @@ Use a complete development checkout with LFS objects present. Set `$engine` to t
 
 [Build-DcsPlugin](../../Tools/Packaging/Build-DcsPlugin.ps1) copies the working contents of tracked files to an isolated input tree, avoiding .git and caches. Commit or stage new files first. Use -StrictIncludes to disable unity builds and precompiled headers within all three DCS modules. [FilterPlugin.ini](../../Config/FilterPlugin.ini) keeps the source units, legacy brush, redirects, reference pages, scripts and license notices. The wrapper restores the explicit opt-in field stripped by BuildPlugin and leaves all module manifests to UBT. The script checks the three editor DLLs and the distribution tree. Rebuild for your own engine revision. Never overwrite a local checkout with a generated package.
 
+The plugin package includes the diagnostic fixtures in `Tests/Corpus` and the expected plan in `Tests/Expected`. These are used by the CLI and editor tests. They are outside the source roots and stay out of game staging. Packaging compares each input file except the UAT-generated descriptor with the build output. You can also run `python -B Tools/Tests/check_public_files.py` from the packaged plugin root to check links and examples.
+
 ## Game staging
 
 Without a list the module stages .dcs, .hlsl and .hlsli files from its installed source folder and the project's configured compute folder. Other plugins providing compute sources must declare their own runtime dependencies in their Build.cs. The tiny legacy Ground brush is staged separately. The Unreal cooker still decides which .uasset files to include. Dynamic LoadObject calls for example materials require explicit cooking rules in your project.

@@ -24,20 +24,27 @@ foreach ($r in $manifest.reference) {
     if ((Read-DcsText $r.path).Length -lt 120) {throw "Missing reference: $($r.path)"}
 }
 foreach ($path in @('LICENSE','ThirdParty/DreamShader/LICENSE','DreamSource/Compute/CloudSurfing/LICENSE.CloudSurfing.txt',
-        'Config/DefaultDreamComputeShader.ini','Brushes/Ground.hlsl','.skill/dcs.ps1','.skill/Environment.ps1',
+        'Config/DefaultDreamComputeShader.ini','Config/FilterPlugin.ini','Brushes/Ground.hlsl','.skill/dcs.ps1','.skill/Environment.ps1',
+        'Tests/Corpus/Binding.bad.dcs','Tests/Expected/Hello.plan.txt',
         'Shaders/Private/PackTriangles.usf','Shaders/Private/WriteInstanceScene.usf')) {
     if (!(Test-Path -LiteralPath "$root/$path" -PathType Leaf)) {throw "Package is missing $path"}
 }
 $sourceDir=Join-Path $root 'DreamSource/Compute'
 $units=@(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Filter '*.dcs')
-if (!$Distribution) {
+if ($Distribution -and !$uplugin.Installed) {throw 'Expected the installed plugin descriptor.'}
+function Test-DcsFixtureLists {
     $presets=Read-DcsText 'Source/DreamComputeShader/Private/Tests/DreamPresetTests.cpp'
     $body=[regex]::Match($presets,'(?s)Presets\[\]\s*=\s*\{(.*?)\};').Groups[1].Value
     $names=@([regex]::Matches($body,'TEXT\("([^"]+)"\)')|ForEach-Object {$_.Groups[1].Value+'.dcs'})
     $found=@($units|ForEach-Object {[IO.Path]::GetRelativePath($sourceDir,$_.FullName).Replace('\','/')})
     if (!$names.Count -or (Compare-Object $names $found -CaseSensitive)) {throw "BundledPipelines does not match $($units.Count) sources."}
     if ($names.Count -ne @($names|Sort-Object -Unique).Count) {throw 'Duplicate preset.'}
+    $cases=Read-DcsText 'Source/DreamComputeShader/Private/Tests/DreamComputeCorpusTests.cpp'
+    $expected=@([regex]::Matches($cases,'\{TEXT\("([^"]+\.dcs)"\),\s*TEXT\(') | ForEach-Object {$_.Groups[1].Value})
+    $actual=@(Get-ChildItem -LiteralPath "$root/Tests/Corpus" -File -Filter '*.dcs' | ForEach-Object {$_.Name})
+    if (!$expected.Count -or (Compare-Object $expected $actual -CaseSensitive)) {throw 'Source corpus does not match registered language tests.'}
 }
+Test-DcsFixtureLists
 foreach ($unit in $units) {
     $body=[IO.File]::ReadAllText($unit.FullName)
     foreach ($m in [regex]::Matches($body,'source\s*=\s*file\s*\(\s*"([^"]+)"\s*\)')) {

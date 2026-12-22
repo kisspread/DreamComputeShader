@@ -77,7 +77,7 @@ if ($status -or $bad.Count -or $missing.Count -or $report.failed -or !$report.te
     throw "Failed: $($bad.fullTestPath -join ', '). Missing: $($missing -join ', '). Process exit $status. See $run"
 }
 if (!$KeepReports -and !(Get-Item -LiteralPath $run).LinkType) {
-    foreach ($file in @($index,$log)) {
+    foreach ($file in @($index,$log,(Join-Path $run 'index.html'))) {
         if ((Test-Path -LiteralPath $file -PathType Leaf) -and !(Get-Item -LiteralPath $file).LinkType) {Remove-Item -LiteralPath $file}
     }
     if (!(Get-ChildItem -LiteralPath $run -Force)) {Remove-Item -LiteralPath $run}

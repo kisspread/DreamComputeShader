@@ -21,8 +21,6 @@ bool FDreamComputeCorpus::RunTest(const FString&)
     const FString Root = FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir()/TEXT("Tests"));
     if (!FPaths::DirectoryExists(Root / TEXT("Corpus")))
     {
-        // A release archive excludes developer-only fixtures.
-        if (Plugin->GetDescriptor().bInstalled) return true;
         AddError(TEXT("Missing Tests/Corpus"));
         return false;
     }

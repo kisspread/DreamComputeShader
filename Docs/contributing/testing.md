@@ -25,4 +25,6 @@ node Tools/Tests/Test-DreamComputeMCP.mjs $server $project $engine render --docs
 
 Add --joint in a host with DreamGUI and DreamShader enabled explicitly. The test requires both peers on the same port and process. It checks authorization and origin refusal, root confinement, the static plan and diagnostic lookup. The render suite also verifies the tail group, step, reset, inspect, texture and instance images, compare and GPU timestamps. Server-owned hosts are stopped in the finally block.
 
+The test checks the host log for dropped HTTP responses even after the last action succeeds. A successful run removes its temporary workspace logs and newly generated previews. Add `--keep-reports` to inspect them. A failed check leaves the files in place.
+
 A [packaged game test](../guides/packaging.md) complements editor validation. A new engine or RHI requires fresh evidence before being listed as tested.
