@@ -19,6 +19,8 @@ The tested setup is **UE 5.8.4, Win64, D3D12 and SM6**. Use Git LFS for the incl
 3. Use **New example** to create an editable project file. Change the color, save, and preview it again. The installed example stays intact.
 4. Select `Basics/Hello.dcs` to inspect a buffer. Its 65th value is 128. The last thread group contains just one active lane.
 
+![Inspecting live GPU state in Unreal](Images/Inspector.png)
+
 These operations are available from PowerShell 7.2+ at the plugin root. Set `$project` to the path of your existing .uproject.
 
 ```powershell

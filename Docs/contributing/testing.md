@@ -10,7 +10,7 @@ Each operation uses an existing project. Close the selected editor before an aut
 ./.skill/ci.ps1 -Project $project -EngineRoot $engine
 ```
 
-Quick runs the language tests without a renderer. RHI runs GPU correctness checks in a D3D12 editor. All includes the editor, real levels, automation fixtures, camera input and timing tests. Supply -EditorTarget if the host target has a different name. When the project has already been built and checked by a host launcher, -SkipBuild avoids rebuilding it. -KeepReports preserves successful raw reports. A failure keeps the raw report and log in Saved/DreamCompute/Reports by default.
+Quick runs the language tests without a renderer. RHI runs GPU correctness checks in a D3D12 editor. All includes the editor, real levels, automation fixtures, camera input and timing tests. Supply -EditorTarget if the host target has a different name. When the project has already been built and checked by a host launcher, -SkipBuild avoids rebuilding it. -KeepReports preserves successful raw reports. Use -CaptureInspector with All to capture the rendered Tools panel under Saved/DreamCompute/Reports. A failure keeps the raw report and log in Saved/DreamCompute/Reports by default.
 
 The runner compares every expected registered name with index.json. A missing suite, a failed test or an unexpected process exit fails the run. The source corpus includes intentionally invalid files. Never install the corpus in a user's source root.
 

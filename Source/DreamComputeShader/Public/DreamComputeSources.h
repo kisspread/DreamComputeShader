@@ -17,6 +17,10 @@ namespace DreamCompute::Sources
     /** Resolve project, plugin: (DCS), Plugin.Name: and legacy filesystem paths. */
     DREAMCOMPUTESHADER_API FString Resolve(const FString& Source);
 
+#if WITH_EDITOR
+    DREAMCOMPUTESHADER_API void OpenExternalEditor(const FString& File);
+#endif
+
     /** Remote requests can only read .dcs from registered source roots. */
     DREAMCOMPUTESHADER_API bool ResolveRequest(const FString& Source, FString& File, FString& Root);
     DREAMCOMPUTESHADER_API bool IsAllowedFile(const FString& File, const FString& Root, const TCHAR* Extension);

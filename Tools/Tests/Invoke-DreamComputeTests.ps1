@@ -4,7 +4,7 @@
 param(
     [string]$Project, [string]$EngineRoot,
     [ValidateSet('Quick','RHI','All')][string]$Preset='Quick',
-    [switch]$SkipBuild, [switch]$KeepReports, [string]$EditorTarget,
+    [switch]$SkipBuild, [switch]$KeepReports, [switch]$CaptureInspector, [string]$EditorTarget,
     [string]$ReportDirectory
 )
 $ErrorActionPreference='Stop'
@@ -59,6 +59,7 @@ $flags+=@("-ExecCmds=Automation RunTests $filter",'-TestExit=Automation Test Que
     "-ReportExportPath=$run","-AbsLog=$log",'-NoDreamMCP','-NoAutoSave','-NoWrite',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.LevelEditorPlaySettings]:NewWindowWidth=1280,[/Script/UnrealEd.LevelEditorPlaySettings]:NewWindowHeight=720','-NoRestoreOpenAssetTabs',
     '-NoLiveCoding','-NoP4','-unattended','-nopause','-nosplash','-nosound')
+if ($CaptureInspector -and $Preset -eq 'All') {$flags+='-DcsCaptureInspector'}
 if ($Preset -eq 'Quick') {$flags+='-nullrhi'} else {$flags+=@('-d3d12','-sm6','-RenderOffscreen')}
 & $editor @flags | Out-Null
 $status=$LASTEXITCODE

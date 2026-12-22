@@ -19,6 +19,8 @@
 3. 点击 New example，把当前内联管线复制到工程的 `DreamSource/Compute/`。编辑自己的文件后再次预览。
 4. 选择 `Basics/Hello.dcs` 学习缓冲区，或者在内容浏览器中开启引擎内容和插件内容，进入 `/DreamComputeShader/Examples/PipelineLab/L_Crowd`。播放后修改 Count 和 Speed，观察运动实体的数量和速度。
 
+![在引擎内检查状态资源和预览波纹](Images/Inspector.png)
+
 也能从插件根目录直接调用 PowerShell 7.2+。将 `$project` 设为自己的工程文件路径。
 
 ```powershell

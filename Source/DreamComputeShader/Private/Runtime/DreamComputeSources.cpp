@@ -4,6 +4,13 @@
 #include "HAL/PlatformFileManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/Paths.h"
+#if WITH_EDITOR
+#include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/App.h"
+#include "Misc/MessageDialog.h"
+#endif
 
 UDreamComputeSourceSettings::UDreamComputeSourceSettings()
 {
@@ -96,6 +103,45 @@ FString Resolve(const FString& Source)
     }
     return File;
 }
+
+#if WITH_EDITOR
+void OpenExternalEditor(const FString& File)
+{
+    const bool bExists = !File.IsEmpty() && IFileManager::Get().FileExists(*File);
+    if (bExists)
+    {
+#if PLATFORM_WINDOWS
+        const FString Local = FPlatformMisc::GetEnvironmentVariable(TEXT("LOCALAPPDATA"));
+        const FString Programs = FPlatformMisc::GetEnvironmentVariable(TEXT("ProgramFiles"));
+        const FString System = FPlatformMisc::GetEnvironmentVariable(TEXT("SystemRoot"));
+        const FString Editors[] = {
+            Local / TEXT("Programs/Microsoft VS Code/Code.exe"),
+            Programs / TEXT("Microsoft VS Code/Code.exe"),
+            System / TEXT("System32/notepad.exe")
+        };
+        const FString Argument = FString::Printf(TEXT("\"%s\""), *File);
+        for (const FString& Editor : Editors)
+        {
+            if (FPaths::IsRelative(Editor) || !IFileManager::Get().FileExists(*Editor)) continue;
+            FProcHandle Handle = FPlatformProcess::CreateProc(*Editor, *Argument, true, false, false, nullptr, 0, nullptr, nullptr);
+            if (Handle.IsValid())
+            {
+                FPlatformProcess::CloseProc(Handle);
+                UE_LOG(LogTemp, Display, TEXT("Opened pipeline file %s in %s"), *File, *Editor);
+                return;
+            }
+        }
+#else
+        if (FPlatformProcess::LaunchFileInDefaultExternalApplication(*File, nullptr, ELaunchVerb::Edit, false)) return;
+#endif
+    }
+    const FText Message = bExists
+        ? FText::Format(NSLOCTEXT("DreamPipeline", "NoTextEditor", "Could not launch a text editor for {0}."), FText::FromString(File))
+        : FText::Format(NSLOCTEXT("DreamPipeline", "MissingPipeline", "Pipeline file not found: {0}"), FText::FromString(File));
+    UE_LOG(LogTemp, Warning, TEXT("%s"), *Message.ToString());
+    if (!FApp::IsUnattended()) FMessageDialog::Open(EAppMsgType::Ok, Message);
+}
+#endif
 
 bool IsAllowedFile(const FString& File, const FString& Root, const TCHAR* Extension)
 {
