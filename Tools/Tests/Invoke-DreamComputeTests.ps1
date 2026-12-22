@@ -56,7 +56,7 @@ $flags=@($projectFile)
 # ViewportBrush operates on the real town map in the editor world, while PIE tests override their own maps.
 if ($Preset -eq 'All') {$flags+='/DreamComputeShader/Examples/PipelineLab/L_MedievalTown'}
 $flags+=@("-ExecCmds=Automation RunTests $filter",'-TestExit=Automation Test Queue Empty',
-    "-ReportExportPath=$run","-AbsLog=$log",'-NoDreamMCP','-NoAutoSave','-NoSaveConfig',
+    "-ReportExportPath=$run","-AbsLog=$log",'-NoDreamMCP','-NoAutoSave','-NoWrite',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.LevelEditorPlaySettings]:NewWindowWidth=1280,[/Script/UnrealEd.LevelEditorPlaySettings]:NewWindowHeight=720','-NoRestoreOpenAssetTabs',
     '-NoLiveCoding','-NoP4','-unattended','-nopause','-nosplash','-nosound')
 if ($Preset -eq 'Quick') {$flags+='-nullrhi'} else {$flags+=@('-d3d12','-sm6','-RenderOffscreen')}

@@ -129,6 +129,7 @@ bool FRiverMarketTimings::RunTest(const FString&)
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Settings/LevelEditorPlaySettings.h"
+#include "Slate/SceneViewport.h"
 #include "UnrealClient.h"
 
 namespace RiverMarketPerf
@@ -148,8 +149,8 @@ struct FRenderSeries
     FIntPoint Size=FIntPoint::ZeroValue;
     uint64 PreviousFrame=MAX_uint64;
     double PreviousTime=0.;
-    int32 Warm=0, Case=0, StableFrames=0;
-    FIntPoint PreviousSize = FIntPoint::ZeroValue;
+    int32 Warm=0, Case=0, ResizeRetries=0;
+    bool bFixedSizeRequested = false;
 
     void Attach(UGameViewportClient& GameClient)
     {
@@ -240,16 +241,26 @@ bool FRiverMarketRenderedTimings::RunTest(const FString&)
         if (!PC || !Cast<ACameraActor>(PC->GetViewTarget()) || !Traffic || Traffic->MarketDistanceCm<=0) return false;
         if (!Run->DrawHandle.IsValid())
         {
-            // PIE initially reports the editor viewport. Allow Slate and DPI scaling to settle,
-            // then lock the actual draw dimensions for all six cases.
-            const FIntPoint CurrentSize = Client->Viewport->GetSizeXY();
-            if (Run->PreviousSize != CurrentSize)
+            // Offscreen PIE can report the decorated client area, even after a requested window size.
+            // Fix the actual viewport for this session only, before the complete six-case series.
+            if (!Run->bFixedSizeRequested)
             {
-                Run->PreviousSize = CurrentSize;
-                Run->StableFrames = 0;
+                FSceneViewport* Viewport = Client->GetGameViewport();
+                if (!Viewport) return false;
+                Viewport->SetFixedViewportSize(1280,720);
+                Run->bFixedSizeRequested = true;
                 return false;
             }
-            if (++Run->StableFrames < 12) return false;
+            if (Client->Viewport->GetSizeXY() != FIntPoint(1280,720))
+            {
+                if (++Run->ResizeRetries >= 90)
+                {
+                    AddError(FString::Printf(TEXT("Could not lock a 1280x720 draw surface, got %s"),
+                        *Client->Viewport->GetSizeXY().ToString()));
+                    return true;
+                }
+                return false;
+            }
             Run->Attach(*Client);
             AddInfo(FString::Printf(TEXT("Rendered standalone PIE window %dx%d; camera %s; adapter %s; wall includes editor/game/render/present, RHI frames include all GPU work"),
                 Run->Size.X,Run->Size.Y,*PC->GetViewTarget()->GetActorNameOrLabel(),*GRHIAdapterName));
