@@ -10,7 +10,7 @@ Use a complete development checkout with LFS objects present. Set `$engine` to t
 ./Tools/Packaging/Build-DcsPlugin.ps1 -EngineRoot $engine -Output $out
 ```
 
-[Build-DcsPlugin](../../Tools/Packaging/Build-DcsPlugin.ps1) copies the working contents of tracked files to an isolated input tree, avoiding .git and caches. Commit or stage new files first. [FilterPlugin.ini](../../Config/FilterPlugin.ini) keeps the source units, legacy brush, redirects, reference pages, scripts and license notices. The script checks the three editor DLLs and the distribution tree. Rebuild for your own engine revision. Never overwrite a local checkout with a generated package.
+[Build-DcsPlugin](../../Tools/Packaging/Build-DcsPlugin.ps1) copies the working contents of tracked files to an isolated input tree, avoiding .git and caches. Commit or stage new files first. Use -StrictIncludes to disable unity builds and precompiled headers within all three DCS modules. [FilterPlugin.ini](../../Config/FilterPlugin.ini) keeps the source units, legacy brush, redirects, reference pages, scripts and license notices. The wrapper restores the explicit opt-in field stripped by BuildPlugin and leaves all module manifests to UBT. The script checks the three editor DLLs and the distribution tree. Rebuild for your own engine revision. Never overwrite a local checkout with a generated package.
 
 ## Game staging
 

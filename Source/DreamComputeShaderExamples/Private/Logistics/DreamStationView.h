@@ -1,4 +1,5 @@
 #pragma once
+#include "UObject/WeakObjectPtr.h"
 
 #include "CoreMinimal.h"
 

@@ -5,6 +5,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/VolumeTexture.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"

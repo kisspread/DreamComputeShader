@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
 #include "Materials/Material.h"
+#include "MaterialDomain.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"

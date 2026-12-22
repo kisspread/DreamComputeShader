@@ -6,6 +6,7 @@
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "PlayInEditorDataTypes.h"

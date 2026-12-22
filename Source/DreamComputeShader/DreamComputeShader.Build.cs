@@ -8,7 +8,9 @@ public class DreamComputeShader : ModuleRules
 {
     public DreamComputeShader(ReadOnlyTargetRules Target) : base(Target)
     {
-        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+        bool CheckIncludes = System.Environment.GetEnvironmentVariable("DCS_STRICT_INCLUDES") == "1";
+        PCHUsage = CheckIncludes ? PCHUsageMode.NoPCHs : PCHUsageMode.UseExplicitOrSharedPCHs;
+        if (CheckIncludes) bUseUnity = false;
         PublicDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "ProceduralMeshComponent", "RHI", "RenderCore", "DeveloperSettings"
         });

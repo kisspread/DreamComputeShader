@@ -1,4 +1,5 @@
 #pragma once
+#include "CoreTypes.h"
 
 class UProceduralMeshComponent;
 class UMaterialInterface;

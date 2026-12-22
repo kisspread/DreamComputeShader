@@ -1,4 +1,5 @@
 #pragma once
+#include "Math/RandomStream.h"
 
 #include "DreamCisternModel.h"
 class UProceduralMeshComponent;

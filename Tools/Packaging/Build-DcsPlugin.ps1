@@ -40,9 +40,22 @@ foreach ($file in $files) {
 }
 $argsList=@('BuildPlugin',"-Plugin=$export/DreamComputeShader.uplugin","-Package=$destination",'-TargetPlatforms=Win64','-UTF8Output')
 if ($NoCompileUAT) {$argsList=@('-NoCompile','-NoCompileUAT')+$argsList}
-if ($StrictIncludes) {$argsList+='-StrictIncludes'}
-& "$engine/Engine/Build/BatchFiles/RunUAT.bat" @argsList
+# Scope non-unity / no-PCH checks to DCS. UAT's global flag rebuilds thousands of engine dependencies.
+$previous=$env:DCS_STRICT_INCLUDES
+try {
+    if ($StrictIncludes) {$env:DCS_STRICT_INCLUDES='1'}
+    & "$engine/Engine/Build/BatchFiles/RunUAT.bat" @argsList
+} finally {$env:DCS_STRICT_INCLUDES=$previous}
 if ($LASTEXITCODE) {throw "BuildPlugin failed ($LASTEXITCODE)."}
+# UE 5.8 BuildPlugin deliberately clears EnabledByDefault in the installed descriptor.
+# Retain DCS's explicit opt-in metadata even when the package is moved to a different installation.
+$descriptor=Join-Path $destination 'DreamComputeShader.uplugin'
+$meta=Get-Content -Raw -LiteralPath $descriptor | ConvertFrom-Json -AsHashtable
+if (!$meta.Installed -or $meta.EnabledByDefault -eq $true) {throw 'Unexpected engine packaging metadata.'}
+if (!$meta.Contains('EnabledByDefault')) {
+    $meta.EnabledByDefault=$false
+    $meta|ConvertTo-Json -Depth 24 |Set-Content -LiteralPath $descriptor -Encoding utf8NoBOM
+}
 & "$root/Tools/Tests/Test-DcsRepository.ps1" -PluginRoot $destination -Distribution
 foreach ($name in 'DreamComputeShader','DreamComputeShaderExamples','DreamComputeShaderEditor') {
     if (!(Test-Path -LiteralPath "$destination/Binaries/Win64/UnrealEditor-$name.dll")) {throw "Missing DLL: $name"}
