@@ -7,6 +7,10 @@ for %%I in ("%DCS_DEMO_ROOT%\DreamGroundDemo.uproject") do set "DEMO=%%~fI"
 set "UE=%DCS_ENGINE_ROOT%\Engine\Binaries\Win64\UnrealEditor.exe"
 if not exist "%DEMO%" exit /b 1
 if not exist "%UE%" exit /b 1
+if exist "%DCS_DEMO_ROOT%\Scripts\EnsureDemoEditor.ps1" (
+    pwsh.exe -NoProfile -NonInteractive -File "%DCS_DEMO_ROOT%\Scripts\EnsureDemoEditor.ps1" -EngineRoot "%DCS_ENGINE_ROOT%"
+    if errorlevel 1 exit /b 1
+)
 set "LEVEL=/DreamComputeShader/Examples/PipelineLab/L_Cistern"
 set "GAME=-game -windowed -ResX=1440 -ResY=810 -ExecCmds="t.MaxFPS 120""
 set "MODE=%GAME% -CisternDemo"
