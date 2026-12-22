@@ -224,6 +224,9 @@ void UDreamCisternComponent::ResetWater()
     if(!Runtime || !Runtime->bReady) return;
     auto& R=*Runtime;
     R.Model.Reset(R.Tanks.Num(),Device().bBypass);
+    R.SoundHits.Reset();
+    R.SoundSteps=0;
+    R.ListenUntil=R.DrainLitres=0;
     R.Effects.Clear();
     R.Accumulator=R.FloorCache=R.DroppedSeconds=R.Cooldown=0;
     R.bSleeping=true;
@@ -273,7 +276,14 @@ void UDreamCisternComponent::Advance(float Delta)
     {
         for(int i=0;i<Count;++i)
         {
+            const double Before=M.Drained;
             M.Step();
+            if(M.Time<=R.ListenUntil && R.SoundSteps<12)
+            {
+                R.SoundHits.Append(M.Impacts);
+                ++R.SoundSteps;
+                R.DrainLitres+=M.Drained-Before;
+            }
             R.Effects.Advance(M);
         }
         Present(Count*DreamCistern::Dt);
@@ -302,6 +312,57 @@ void UDreamCisternComponent::Advance(float Delta)
                 R.Tanks.Num(),R.Timings[149],R.Timings[284],R.Updates,M.Error(),R.DroppedSeconds);
         }
     }
+}
+
+void ADreamCisternLab::SampleWater(bool bDetail,TArray<FCisternSignal>& Out) const
+{
+    using namespace DreamCistern;
+    Out.Reset();
+    if(!Runtime || !Runtime->bReady) return;
+    auto& R=*Runtime;
+    const auto& M=R.Model;
+    const double Window=R.SoundSteps*Dt;
+    const double Drain=R.DrainLitres;
+    const bool Fresh=M.Time<=R.ListenUntil;
+    R.SoundSteps=0; R.DrainLitres=0;
+    R.ListenUntil=bDetail && !bPaused ? M.Time+.2 : 0.;
+    if(!bDetail || bPaused || !Fresh || R.bSleeping) R.SoundHits.Reset();
+    if(bPaused || R.bSleeping || M.bRemote) return;
+    const FTransform& Space=GetActorTransform();
+    auto Emit=[&](FVector P,FVector N,FName Kind,FName Medium,double Speed,double Rate,double Fill)
+    {
+        if(Rate>0.) Out.Add({Space.TransformPosition(P),Space.TransformVectorNoScale(N),
+            Kind,Medium,float(Speed),float(Rate),float(Fill)});
+    };
+    double Flow=0, Momentum=0;
+    for(const FTank& Tank:M.Tanks)
+    {
+        Flow+=Tank.Rate; Momentum+=Tank.ExitSpeed*Tank.Rate;
+        if(bDetail)
+        {
+            Emit(Tank.Nozzle(),FVector(Tank.Axis(),0),TEXT("Jet"),TEXT("Pipe"),Tank.ExitSpeed,Tank.Rate,Tank.Opening);
+            if(FMath::Abs(M.Target-Tank.Opening)>.001)
+                Emit(Tank.Nozzle(),FVector::UpVector,TEXT("Valve"),TEXT("Metal"),170.,5.*Tank.Scale,Tank.Opening);
+        }
+    }
+    if(!bDetail)
+    {
+        Emit(FVector(0,0,45),FVector::UpVector,TEXT("Bed"),NAME_None,Momentum/FMath::Max(.01,Flow),Flow,0.);
+        return;
+    }
+    if(Window>0.)
+    {
+        for(const auto& Hit:R.SoundHits)
+        {
+            const bool InPot=Hit.Receiver!=INDEX_NONE;
+            const double Fill=InPot ? M.Pots[Hit.Receiver].Water/M.Pots[Hit.Receiver].Capacity() :
+                FMath::Clamp(Hit.Point.Z/5.,0.,1.);
+            Emit(Hit.Point,FVector::UpVector,Hit.Lane>=MaxTanks ? TEXT("Spill") : TEXT("Impact"),
+                InPot ? TEXT("Vessel") : TEXT("Floor"),Hit.Speed,Hit.Liters/Window,Fill);
+        }
+        Emit(FVector(273,-142,0),FVector::UpVector,TEXT("Drain"),TEXT("Pipe"),200.,Drain/Window,0.);
+    }
+    R.SoundHits.Reset();
 }
 
 double UDreamCisternComponent::OutletLitersPerSecond() const

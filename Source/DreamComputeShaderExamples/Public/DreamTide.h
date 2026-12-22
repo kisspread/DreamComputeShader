@@ -17,6 +17,8 @@ struct FTideAcoustics
     float Motion=0, Impact=0, Aeration=0;
     float LaunchRate=0, LandingRate=0, BubbleRate=0;
     float Immersion=0;
+    float Churn=0;
+    FVector2f Stern=FVector2f(.5f,.5f);
     FVector2f Centre=FVector2f(.5f,.5f);
     uint32 Step=0;
 };

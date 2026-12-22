@@ -68,6 +68,12 @@ void ADreamCisternViewer::BeginPlay()
     }
 }
 
+void ADreamCisternViewer::SetViewDistance(float Centimetres)
+{
+    if(!FMath::IsFinite(Centimetres)) return;
+    bDemo=false;
+    Distance=FMath::Clamp(Centimetres,285.f,6000.f);
+}
 void ADreamCisternViewer::View()
 {
     const FRotator Look(-Pitch,Yaw,0);
@@ -130,7 +136,8 @@ void ADreamCisternViewer::HandleInput(APlayerController& PC,float Delta)
     bHadMouse=Valid;
     Yaw+=Delta*48*(Down(EKeys::Right)-Down(EKeys::Left));
     Pitch=FMath::Clamp(Pitch+Delta*38*(Down(EKeys::Up)-Down(EKeys::Down)),7.f,88.f);
-    Distance=FMath::Clamp(Distance+42*(Press(EKeys::MouseScrollDown)-Press(EKeys::MouseScrollUp)),285.f,1500.f);
+    const int Wheel=Press(EKeys::MouseScrollDown)-Press(EKeys::MouseScrollUp);
+    if(Wheel) SetViewDistance(Distance*FMath::Pow(1.1f,float(Wheel)));
 
     if(!Lab->Runtime) return;
     auto& M=Lab->Runtime->Model;

@@ -106,6 +106,8 @@ static void ListenToTide(ADreamTide& Tank, FTideState& S, FDreamPipelineInvocati
         Frame.Motion=FMath::Sqrt(Values[0]*Units);
         Frame.Impact=FMath::Sqrt(Values[1]*Units);
         Frame.Aeration=Values[2]*Units;
+        FMemory::Memcpy(&Frame.Churn,Values+6,sizeof(float));
+        Frame.Stern=FVector2f(Values[7]&65535u,Values[7]>>16)/65535.f;
         if(Values[3]>0)
             Frame.Centre=FVector2f(float(Values[4])/Values[3],float(Values[5])/Values[3]);
         const float Hz=72.f/float(Step-Current->LastPacket);

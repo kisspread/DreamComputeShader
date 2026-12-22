@@ -113,6 +113,7 @@ pipeline Tide {
     }
     hlslfun BeginSound {
         threads=(1,1,1); read InputData:buffer<float4>; read Tallies:buffer<uint>; read Volume:buffer<float4>;
+        read VesselIn:buffer<float4>;
         write Packet:buffer<uint4>; write SizeOut:counter;
         source=file("Acoustics.hlsl"); entry=Listener;
     }
@@ -171,7 +172,7 @@ pipeline Tide {
     }
     // Only the host that has a listener submits this trigger, after surface.
     on listen {
-        pass Ear {run=BeginSound; over=one; InputData=Pilot; Tallies=LifeStats; Volume=Grid; Packet=SoundData; SizeOut=SoundSize;}
+        pass Ear {run=BeginSound; over=one; InputData=Pilot; Tallies=LifeStats; Volume=Grid; VesselIn=Vessel; Packet=SoundData; SizeOut=SoundSize;}
         pass Energy {run=SoundEnergy; over=elements(Flakes); X=Drops; U=Speeds; Packet=SoundData;}
     }
     output Acoustics=events(SoundData,SoundSize,limit=3);

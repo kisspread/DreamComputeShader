@@ -158,7 +158,7 @@ void FModel::Land(FParcel Jet)
         Flight.Add(Jet);
         return;
     }
-    Impacts.Add({Jet.Point,Vxy,Jet.Liters,Jet.Speed.Size(),Jet.Lane});
+    Impacts.Add({Jet.Point,Vxy,Jet.Liters,Jet.Speed.Size(),Jet.Lane,Receiver});
 }
 
 void FModel::Bound(int32 Index)

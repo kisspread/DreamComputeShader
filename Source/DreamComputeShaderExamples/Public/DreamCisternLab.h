@@ -10,6 +10,14 @@
 
 struct FCisternRuntime;
 
+// Windowed CPU measurements in world space. No dependency on an audio plugin.
+struct FCisternSignal
+{
+    FVector Point, Normal;
+    FName Kind, Medium;
+    float SpeedCmS, LitresPerSecond, Fill;
+};
+
 /** Kept at its original reflected path for existing levels and Blueprints. */
 UCLASS(Blueprintable)
 class DREAMCOMPUTESHADEREXAMPLES_API ADreamCisternLab : public ADreamReservoirDevice
@@ -17,6 +25,7 @@ class DREAMCOMPUTESHADEREXAMPLES_API ADreamCisternLab : public ADreamReservoirDe
     GENERATED_BODY()
 public:
     TSharedPtr<FCisternRuntime> Runtime;
+    void SampleWater(bool bDetail, TArray<FCisternSignal>& Out) const;
 };
 
 UCLASS()
@@ -25,6 +34,7 @@ class DREAMCOMPUTESHADEREXAMPLES_API ADreamCisternViewer : public APawn
     GENERATED_BODY()
 public:
     ADreamCisternViewer();
+    UFUNCTION(BlueprintCallable,Category="Cistern") void SetViewDistance(float Centimetres);
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     UPROPERTY() TObjectPtr<ADreamCisternLab> Lab;

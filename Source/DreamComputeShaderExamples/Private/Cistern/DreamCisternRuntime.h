@@ -27,4 +27,8 @@ struct FCisternRuntime
     int32 Updates=0;
     double SolverMS=0;
     TArray<double> Timings;
+    // Collect only while a nearby consumer polls. Bounded to twelve substeps.
+    TArray<DreamCistern::FImpact> SoundHits;
+    int32 SoundSteps=0;
+    double ListenUntil=0, DrainLitres=0;
 };

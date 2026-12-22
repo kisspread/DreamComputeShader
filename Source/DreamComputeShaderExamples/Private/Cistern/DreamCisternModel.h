@@ -54,6 +54,7 @@ struct FImpact
     FVector2D Horizontal;
     double Liters, Speed;
     int32 Lane;
+    int32 Receiver=INDEX_NONE;
 };
 
 // CPU gameplay model. Only the presentation layer consumes packed float snapshots.

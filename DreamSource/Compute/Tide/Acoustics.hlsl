@@ -1,7 +1,7 @@
 // One listener packet per three simulation steps. Position is in tank cells.
 StructuredBuffer<float4> InputData, X, U;
 StructuredBuffer<uint> Tallies;
-StructuredBuffer<float4> Volume;
+StructuredBuffer<float4> Volume, VesselIn;
 RWStructuredBuffer<uint4> Packet;
 RWStructuredBuffer<uint> SizeOut;
 
@@ -13,6 +13,29 @@ void Listener(uint id : SV_DispatchThreadID)
     if(all(c>=0) && all(c<int3(80,40,40)))
         immersed=smoothstep(.22,.68,Volume[c.x+80*(c.y+40*c.z)].w);
     Packet[0]=0; Packet[1]=0;
+    if(InputData[0].x==4)
+    {
+        // Match the propeller location in G2P. Sample submerged cells behind
+        // the transom so the small wake is not averaged over the entire tank.
+        float4 hull=VesselIn[0];
+        float2 dir=float2(cos(hull.w),sin(hull.w));
+        float3 stern=hull.xyz-float3(dir*5.,1.);
+        float3 velocity=VesselIn[1].xyz;
+        float energy=0, wet=0;
+        [unroll] for(int j=0;j<9;j++)
+        {
+            float2 xy=stern.xy-dir*float(j/3)+float2(-dir.y,dir.x)*(float(j%3)-1.);
+            int3 q=clamp(int3(xy,stern.z-.5),0,int3(79,39,39));
+            float4 cell=Volume[q.x+80*(q.y+40*q.z)];
+            float3 slip=velocity-cell.xyz;
+            energy+=dot(slip,slip)*saturate(cell.w);
+            wet+=saturate(cell.w);
+        }
+        float churn=(.55*length(velocity.xy)+.45*sqrt(energy/max(wet,.01)));
+        Packet[1].z=asuint(saturate((churn-1.)/24.)*saturate(wet*.35));
+        uint2 pos=uint2(round(saturate(stern.xy/float2(80.,40.))*65535.));
+        Packet[1].w=pos.x|(pos.y<<16);
+    }
     Packet[2]=uint4(Tallies[0],Tallies[1],Tallies[2],asuint(immersed));
     SizeOut[0]=3;
 }
