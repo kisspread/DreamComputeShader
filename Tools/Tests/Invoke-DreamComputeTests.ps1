@@ -35,7 +35,7 @@ $declared=@(Get-ChildItem -LiteralPath "$plugin/Source" -Recurse -File -Filter '
             $match.Groups[1].Value
         }
     } | Sort-Object -Unique)
-if ($declared.Count -lt 50) {throw "Only $($declared.Count) registered automation tests. Expected at least 50."}
+if ($declared.Count -lt 52) {throw "Only $($declared.Count) registered automation tests. Expected at least 52."}
 $expected = @(switch($Preset) {
     Quick {$declared | Where-Object {$_ -like 'DreamComputeShader.Language.*'}}
     RHI {$declared | Where-Object {$_ -like 'DreamComputeShader.DCS.GPU.*'}}

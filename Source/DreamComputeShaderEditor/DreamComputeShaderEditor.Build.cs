@@ -9,7 +9,8 @@ public class DreamComputeShaderEditor : ModuleRules
         PrivateDependencyModuleNames.AddRange(new[] {
             "UnrealEd", "InputCore", "Slate", "SlateCore", "PropertyEditor", "EditorFramework",
             "AssetTools", "AssetRegistry", "MeshDescription", "StaticMeshDescription", "ContentBrowser",
-            "HTTPServer", "Json", "Projects", "Sockets", "RHI", "RenderCore", "ImageCore", "ImageWrapper"
+            "HTTPServer", "Json", "Projects", "Sockets", "RHI", "RenderCore", "ImageCore", "ImageWrapper",
+            "ToolMenus", "WorkspaceMenuStructure"
         });
     }
 }

@@ -1,5 +1,6 @@
 #include "DreamGroundBakeLibrary.h"
 #include "DreamGroundEdMode.h"
+#include "Inspector/DreamComputeInspector.h"
 #include "MCP/DreamComputeMCPService.h"
 #include "MCP/DreamComputeLog.h"
 #include "Misc/CommandLine.h"
@@ -134,6 +135,7 @@ public:
             !FParse::Param(FCommandLine::Get(), TEXT("unattended")) &&
             !FString(FCommandLine::Get()).Contains(TEXT("Automation RunTests"));
         UE::DreamCompute::Editor::MCP::StartupDreamComputeMCP(bInteractive);
+        if (GIsEditor && !IsRunningCommandlet() && !IsRunningGame()) UE::DreamCompute::Editor::Inspector::Register();
         FEditorModeRegistry::Get().RegisterMode<FDreamGroundEdMode>(FDreamGroundEdMode::ModeId,
             LOCTEXT("GroundMode", "Dream Ground Brush"),
             FSlateIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.LandscapeMode"), true);
@@ -144,6 +146,7 @@ public:
 
     virtual void ShutdownModule() override
     {
+        if (GIsEditor && !IsRunningCommandlet() && !IsRunningGame()) UE::DreamCompute::Editor::Inspector::Unregister();
         UE::DreamCompute::Editor::MCP::ShutdownDreamComputeMCP();
         if (auto* Properties = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
         {
