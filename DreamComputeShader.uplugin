@@ -1,9 +1,9 @@
 {
   "FileVersion": 3,
-  "Version": 300,
-  "VersionName": "0.3.0",
+  "Version": 10000,
+  "VersionName": "1.0.0",
   "FriendlyName": "Dream Compute Shader",
-  "Description": "Text-authored GPU compute pipelines, persistent scene outputs and editable terrain.",
+  "Description": "Stateful GPU simulation and scene output from .dcs sources, with a pipeline inspector and Dream MCP support.",
   "Category": "DreamPlugin",
   "CreatedBy": "kisspread and contributors",
   "CreatedByURL": "https://github.com/kisspread",
