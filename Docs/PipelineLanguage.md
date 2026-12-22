@@ -146,7 +146,7 @@ Actor 的 `FixedStepHz` 为 0 时沿用显示帧时间。正数表示按固定�
 ## 检查与执行计划
 
 ```powershell
-.\Scripts\dcs.ps1 dump X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\DreamSource\Compute\SplineStairs.dcs
+.\Scripts\dcs.ps1 dump plugin:SplineStairs.dcs
 ```
 
 从示例工程根目录运行。脚本根据 `.uproject` 的引擎关联调用 `DreamPipeline` commandlet，将日志和计划写入 `Saved/DCS`。返回 0 表示文本和资源连接校验成功，1 表示编译诊断，2 表示参数或输出路径错误。dump 中可看到各资源的容量/步长、事件、实际端口映射、内核组尺寸、工作范围和场景输出。运行时 Shader 字节码和 RHI 接口仍需用目标设备验证。

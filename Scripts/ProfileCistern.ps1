@@ -1,9 +1,11 @@
 # 1920x1080 DX12, fixed 60 Hz physics. Captures one dry tank bank,
 # one active full-size tank and one active mixed-size bank in the same zone.
-param([string]$EngineRoot='X:\UnrealEngine')
+param([string]$EngineRoot)
 $ErrorActionPreference='Stop'
-$Root=if ($env:DCS_DEMO_ROOT) { (Resolve-Path -LiteralPath $env:DCS_DEMO_ROOT).Path } else { 'X:\MyUnreal\DreamComputeShader' }
-$Project=(Resolve-Path "$Root\DreamGroundDemo.uproject").Path
+. "$PSScriptRoot/../.skill/Environment.ps1"
+$Root=Resolve-DcsDemoRoot
+$Project=Resolve-DcsProject $Root
+$EngineRoot=Resolve-DcsEngine $EngineRoot $Project
 $Editor=Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 $Out=Join-Path $Root 'Saved\Validation\Cistern'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null

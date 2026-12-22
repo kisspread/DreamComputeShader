@@ -1,0 +1,27 @@
+// A self-contained height field. Try inspect or preview with steps=30.
+pipeline Ripple {
+    state Field : texture2d<float4>(size=(256,256));
+    param DeltaTime : float = 0.016666667;
+    hlslfun Reset {
+        threads=(8,8,1);
+        write Plane : texture2d<float4>;
+        hlsl="""Plane[Cell] = 0;""";
+    }
+    hlslfun Draw {
+        threads=(8,8,1);
+        readwrite Plane : texture2d<float4>;
+        param Step : float;
+        hlsl="""
+            float t = Plane[Cell].a + Step;
+            float2 p = (float2(Cell)+0.5)/128.0-1.0;
+            float d = length(p);
+            float front = d - 0.85*t;
+            float ring = exp(-40.0*front*front);
+            float wave = 0.5 + 0.5*cos(76.0*front);
+            float3 color = lerp(float3(0.012,0.04,0.11),float3(0.14,0.83,0.94),ring*wave);
+            Plane[Cell] = float4(color,t);
+        """;
+    }
+    on init { pass Clear { run=Reset; over=elements(Field); Plane=Field; } }
+    on tick { pass Advance { run=Draw; over=elements(Field); Plane=Field; Step=DeltaTime; } }
+}

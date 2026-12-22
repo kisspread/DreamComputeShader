@@ -1,0 +1,3 @@
+pipeline Incomplete {
+    state Velocity : buffer<float4>(capacity=32)
+}

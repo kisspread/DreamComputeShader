@@ -1,19 +1,22 @@
 # Read-only. Check source roots before building, or verify DLLs and editor logs after a build.
 [CmdletBinding()]
 param(
-    [string[]]$ProjectRoot = @(
-        'X:\UnrealEngine\ZerolGames\ZerolUe',
-        'X:\MyUnreal\DreamComputeShader',
-        'X:\UnrealEngine\ZerolGames\ZerolUe\Experiments\CloudDrift',
-        'X:\UnrealEngine\ZerolGames\ZerolUe\Experiments\DreamFortificationsQA',
-        'X:\MyUnreal\DreamComputeShader\Saved\DcsHost'
-    ),
-    [string]$EngineRoot = 'X:\UnrealEngine',
+    [string[]]$ProjectRoot = @(),
+    [string]$EngineRoot,
     [switch]$CheckBuild,
     [string[]]$EditorLog,
     [ValidatePattern('^[A-Za-z0-9_]+$')] [string[]]$AdditionalPlugins=@()
 )
 $ErrorActionPreference='Stop'
+if (!$EngineRoot) {
+    $EngineRoot = if ($env:DCS_ENGINE_ROOT) { $env:DCS_ENGINE_ROOT } else {
+        [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../../..'))
+    }
+}
+if (!$ProjectRoot.Count -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $ProjectRoot=@(git -C "$PSScriptRoot/.." config --local --get-all dcs.host 2>$null)
+}
+if (!$ProjectRoot.Count -and $env:DCS_DEMO_ROOT) {$ProjectRoot=@($env:DCS_DEMO_ROOT)}
 $engine=Join-Path $EngineRoot 'Engine'
 $market=Join-Path $engine 'Plugins\Marketplace'
 $names=@('DreamComputeShader','Compushady') + $AdditionalPlugins

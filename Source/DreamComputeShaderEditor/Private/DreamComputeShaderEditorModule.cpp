@@ -1,5 +1,9 @@
 #include "DreamGroundBakeLibrary.h"
 #include "DreamGroundEdMode.h"
+#include "MCP/DreamComputeMCPService.h"
+#include "MCP/DreamComputeLog.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #include "AssetToolsModule.h"
 #include "ContentBrowserModule.h"
@@ -22,6 +26,8 @@
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "Widgets/Text/STextBlock.h"
+
+DEFINE_LOG_CATEGORY(LogDreamComputeMCP);
 
 #define LOCTEXT_NAMESPACE "DreamComputeShaderEditor"
 
@@ -124,6 +130,10 @@ class FDreamComputeShaderEditorModule final : public IModuleInterface
 public:
     virtual void StartupModule() override
     {
+        const bool bInteractive = GIsEditor && !IsRunningGame() &&
+            !FParse::Param(FCommandLine::Get(), TEXT("unattended")) &&
+            !FString(FCommandLine::Get()).Contains(TEXT("Automation RunTests"));
+        UE::DreamCompute::Editor::MCP::StartupDreamComputeMCP(bInteractive);
         FEditorModeRegistry::Get().RegisterMode<FDreamGroundEdMode>(FDreamGroundEdMode::ModeId,
             LOCTEXT("GroundMode", "Dream Ground Brush"),
             FSlateIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.LandscapeMode"), true);
@@ -134,6 +144,7 @@ public:
 
     virtual void ShutdownModule() override
     {
+        UE::DreamCompute::Editor::MCP::ShutdownDreamComputeMCP();
         if (auto* Properties = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
         {
             Properties->UnregisterCustomClassLayout(ADreamGround::StaticClass()->GetFName());

@@ -1,8 +1,10 @@
 @echo off
 setlocal
-if not defined DCS_DEMO_ROOT set "DCS_DEMO_ROOT=X:\MyUnreal\DreamComputeShader"
+if not defined DCS_DEMO_ROOT for /f "delims=" %%I in ('git -C "%~dp0.." config --local --get dcs.demoRoot 2^>nul') do set "DCS_DEMO_ROOT=%%I"
+if not defined DCS_DEMO_ROOT exit /b 2
+if not defined DCS_ENGINE_ROOT for %%I in ("%~dp0../../../../..") do set "DCS_ENGINE_ROOT=%%~fI"
 for %%I in ("%DCS_DEMO_ROOT%\DreamGroundDemo.uproject") do set "DEMO=%%~fI"
-set "UE=X:\UnrealEngine\Engine\Binaries\Win64\UnrealEditor.exe"
+set "UE=%DCS_ENGINE_ROOT%\Engine\Binaries\Win64\UnrealEditor.exe"
 if not exist "%DEMO%" exit /b 1
 if not exist "%UE%" exit /b 1
 set "LEVEL=/DreamComputeShader/Examples/PipelineLab/L_TorchFlow"

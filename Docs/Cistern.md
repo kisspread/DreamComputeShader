@@ -1,6 +1,6 @@
 # Cistern · 建造游戏的储水、泄流与浮物
 
-在已有的 DreamGroundDemo 中打开 `/DreamComputeShader/Examples/PipelineLab/L_Cistern`，点击 Play。双击 [PlayCistern.cmd](../Scripts/PlayCistern.cmd) 会自动演示开阀、接水、漫流、漂移、关阀和重开，18 秒后留在交互模式。脚本也接受 `play`、`bank`、`spill`、`edit`，依次进入手动、20 台同屏、移开主锅直接放水和关卡编辑。脚本按本机源码版 `X:\UnrealEngine` 配置。
+在已有的 DreamGroundDemo 中打开 `/DreamComputeShader/Examples/PipelineLab/L_Cistern`，点击 Play。双击 [PlayCistern.cmd](../Scripts/PlayCistern.cmd) 会自动演示开阀、接水、漫流、漂移、关阀和重开，18 秒后留在交互模式。脚本也接受 `play`、`bank`、`spill`、`edit`，依次进入手动、20 台同屏、移开主锅直接放水和关卡编辑。脚本按本机源码版 `<EngineRoot>` 配置。
 
 ## 动手验证
 

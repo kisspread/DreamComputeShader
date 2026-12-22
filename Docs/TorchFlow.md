@@ -2,7 +2,7 @@
 
 在 DreamGroundDemo 中启用 Show Plugin Content，打开 `/DreamComputeShader/Examples/PipelineLab/L_TorchFlow` 并点击 Play。关卡自带 DreamTorchGameMode，工程的默认地图不变。效果参考 @r4nM4_64 的二维流体火把演示，运行时不依赖视频或火焰序列帧。
 
-本机可直接双击 [PlayTorchFlow.cmd](../Scripts/PlayTorchFlow.cmd) 观看循环演示。传入 `edit` 打开编辑器，`play` 进入交互，`grid` 查看 20 支独立火把。脚本使用本机源码版 `X:\UnrealEngine` 及插件所在的 DreamGroundDemo。
+本机可直接双击 [PlayTorchFlow.cmd](../Scripts/PlayTorchFlow.cmd) 观看循环演示。传入 `edit` 打开编辑器，`play` 进入交互，`grid` 查看 20 支独立火把。脚本使用本机源码版 `<EngineRoot>` 及插件所在的 DreamGroundDemo。
 
 | 输入 | 功能 |
 |---|---|

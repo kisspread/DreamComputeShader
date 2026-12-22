@@ -1,0 +1,10 @@
+pipeline Counts {
+    state Output : buffer<uint>(capacity=65);
+    state Live : counter(of=Output);
+    hlslfun Count {
+        threads=(1,1,1);
+        write N : counter;
+        hlsl="""N[0] = 65;""";
+    }
+    on init { pass Seed { run=Count; over=one; N=Live; } }
+}

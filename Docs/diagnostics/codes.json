@@ -1,0 +1,186 @@
+[
+  {
+    "code": "DCS1001",
+    "name": "Lexical",
+    "severity": "error",
+    "stage": "lexer",
+    "cause": "An incomplete literal or comment stops tokenization.",
+    "fix": "Close the comment, number or quoted source at the reported position."
+  },
+  {
+    "code": "DCS1002",
+    "name": "Syntax",
+    "severity": "error",
+    "stage": "parser",
+    "cause": "A declaration or delimiter is missing.",
+    "fix": "Check the expected token and the preceding semicolon or brace."
+  },
+  {
+    "code": "DCS1003",
+    "name": "Duplicate",
+    "severity": "error",
+    "stage": "parser",
+    "cause": "A name or binding was declared more than once.",
+    "fix": "Keep one declaration per name in this scope."
+  },
+  {
+    "code": "DCS2001",
+    "name": "Declaration",
+    "severity": "error",
+    "stage": "types",
+    "cause": "A resource, parameter or record declaration is invalid.",
+    "fix": "Check the supported element type, dimensions, capacity and qualifiers."
+  },
+  {
+    "code": "DCS2002",
+    "name": "Capacity",
+    "severity": "error",
+    "stage": "types",
+    "cause": "A storage limit was exceeded.",
+    "fix": "Reduce the dimensions, layer count or capacity before allocation."
+  },
+  {
+    "code": "DCS3001",
+    "name": "Kernel",
+    "severity": "error",
+    "stage": "binding",
+    "cause": "The referenced kernel or port is invalid.",
+    "fix": "Check the hlslfun name, port declarations and source entry."
+  },
+  {
+    "code": "DCS3002",
+    "name": "Missing",
+    "severity": "error",
+    "stage": "binding",
+    "cause": "A declared port has no binding.",
+    "fix": "Bind every kernel port in this pass."
+  },
+  {
+    "code": "DCS3003",
+    "name": "Scalar",
+    "severity": "error",
+    "stage": "binding",
+    "cause": "A scalar parameter has the wrong type.",
+    "fix": "Bind a param with exactly the declared scalar type."
+  },
+  {
+    "code": "DCS3004",
+    "name": "Storage",
+    "severity": "error",
+    "stage": "binding",
+    "cause": "The resource and port have incompatible storage.",
+    "fix": "Match both resource kind and element type to the kernel port."
+  },
+  {
+    "code": "DCS3005",
+    "name": "Access",
+    "severity": "error",
+    "stage": "binding",
+    "cause": "The pass writes an input or aliases a write.",
+    "fix": "Use a persistent resource for writes and one readwrite port when appropriate."
+  },
+  {
+    "code": "DCS4001",
+    "name": "Domain",
+    "severity": "error",
+    "stage": "dispatch",
+    "cause": "The work domain or trigger is invalid.",
+    "fix": "Check over, the resource that defines its extent and event ordering."
+  },
+  {
+    "code": "DCS4002",
+    "name": "Transient",
+    "severity": "error",
+    "stage": "dispatch",
+    "cause": "Temporary data is read before it is written.",
+    "fix": "Write the temporary in an earlier pass of the same trigger."
+  },
+  {
+    "code": "DCS4003",
+    "name": "Barrier",
+    "severity": "error",
+    "stage": "dispatch",
+    "cause": "An inline kernel uses a group rendezvous.",
+    "fix": "Use a full external entry with uniform barrier participation."
+  },
+  {
+    "code": "DCS5001",
+    "name": "Hlsl",
+    "severity": "error",
+    "stage": "compiler",
+    "cause": "The HLSL compiler rejected a kernel.",
+    "fix": "Read the first compiler error in the source unit and check the entry and types."
+  },
+  {
+    "code": "DCS5002",
+    "name": "Reflection",
+    "severity": "error",
+    "stage": "compiler",
+    "cause": "The dispatch contract does not match shader reflection.",
+    "fix": "Check numthreads, resource slots, names and the supported sampler declarations."
+  },
+  {
+    "code": "DCS6001",
+    "name": "Layout",
+    "severity": "error",
+    "stage": "runtime",
+    "cause": "Persistent state has an incompatible layout.",
+    "fix": "Migrate or explicitly reset the affected instance after reviewing the change."
+  },
+  {
+    "code": "DCS6002",
+    "name": "Device",
+    "severity": "error",
+    "stage": "runtime",
+    "cause": "The operation needs a rendering device.",
+    "fix": "Use a rendering editor with D3D12 and SM6 for device validation."
+  },
+  {
+    "code": "DCS6003",
+    "name": "Invocation",
+    "severity": "error",
+    "stage": "runtime",
+    "cause": "A runtime input or dispatch failed.",
+    "fix": "Check resource bindings, input spans and the invocation trigger."
+  },
+  {
+    "code": "DCS7001",
+    "name": "Output",
+    "severity": "error",
+    "stage": "scene",
+    "cause": "A scene or event output has incompatible streams.",
+    "fix": "Check persistent storage, stride, capacity and the paired counter."
+  },
+  {
+    "code": "DCS8001",
+    "name": "Budget",
+    "severity": "error",
+    "stage": "performance",
+    "cause": "The requested inspection exceeds a tool budget.",
+    "fix": "Reduce the step count or inspect a smaller, self-contained sample."
+  },
+  {
+    "code": "DCS9001",
+    "name": "File",
+    "severity": "error",
+    "stage": "source",
+    "cause": "A source file was not found or could not be read.",
+    "fix": "Check source roots and resolve external HLSL relative to its importing file."
+  },
+  {
+    "code": "DCS9002",
+    "name": "Path",
+    "severity": "error",
+    "stage": "source",
+    "cause": "A path is outside the permitted source roots.",
+    "fix": "Use a registered project or plugin source directory and regular files."
+  },
+  {
+    "code": "DCS9003",
+    "name": "Arguments",
+    "severity": "error",
+    "stage": "tools",
+    "cause": "An action or argument is invalid.",
+    "fix": "Read the action help and supply the required arguments."
+  }
+]

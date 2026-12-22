@@ -1,0 +1,9 @@
+pipeline Binding {
+    state Velocity : buffer<float3>(capacity=16);
+    hlslfun Clear {
+        threads=(16,1,1);
+        write Out : buffer<float4>;
+        hlsl="""Out[Index]=0;""";
+    }
+    on init { pass Reset { run=Clear; over=elements(Velocity); Out=Velocity; } }
+}

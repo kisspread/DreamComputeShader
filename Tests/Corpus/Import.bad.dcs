@@ -1,0 +1,8 @@
+pipeline Import {
+    state Particles : buffer<uint>(capacity=16);
+    hlslfun Fill {
+        write Output : buffer<uint>;
+        source=file("Missing.hlsl"); entry=Fill;
+    }
+    on init { pass Spawn { run=Fill; over=elements(Particles); Output=Particles; } }
+}

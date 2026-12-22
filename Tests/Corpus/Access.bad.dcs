@@ -1,0 +1,9 @@
+pipeline ReadOnly {
+    input Points : buffer<uint>(capacity=64);
+    hlslfun Seed {
+        threads=(64,1,1);
+        write Dst : buffer<uint>;
+        hlsl="""Dst[Index]=Index;""";
+    }
+    on init { pass Fill { run=Seed; over=elements(Points); Dst=Points; } }
+}

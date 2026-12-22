@@ -1,8 +1,10 @@
 # Fixed delta test with asynchronous 64-byte telemetry. No per-frame GPU readback.
-param([string]$EngineRoot='X:\UnrealEngine', [switch]$AnalyzeOnly)
+param([string]$EngineRoot, [switch]$AnalyzeOnly)
 $ErrorActionPreference='Stop'
-$Root=if ($env:DCS_DEMO_ROOT) { (Resolve-Path -LiteralPath $env:DCS_DEMO_ROOT).Path } else { 'X:\MyUnreal\DreamComputeShader' }
-$Project=(Resolve-Path "$Root\DreamGroundDemo.uproject").Path
+. "$PSScriptRoot/../.skill/Environment.ps1"
+$Root=Resolve-DcsDemoRoot
+$Project=Resolve-DcsProject $Root
+$EngineRoot=Resolve-DcsEngine $EngineRoot $Project
 $Editor=Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 $Out=Join-Path $Root 'Saved\Validation\Tide'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null

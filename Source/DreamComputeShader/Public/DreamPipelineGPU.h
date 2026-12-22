@@ -93,6 +93,8 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
     }
 
     // Explicit inspection fence. The interactive execution path leaves its streams on GPU.
+    /** Inspect one layer of a persistent internal texture. Returns tightly packed rows in the declared format. */
+    bool SnapshotTextureSync(FName Name, int32 Slice, TArray<uint8>& OutBytes, FString& Error) const;
     bool SnapshotSync(FName Resource, TArray<uint8>& OutBytes, FString& Error) const;
 
   private:

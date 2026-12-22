@@ -148,7 +148,8 @@ struct FRenderSeries
     FIntPoint Size=FIntPoint::ZeroValue;
     uint64 PreviousFrame=MAX_uint64;
     double PreviousTime=0.;
-    int32 Warm=0, Case=0;
+    int32 Warm=0, Case=0, StableFrames=0;
+    FIntPoint PreviousSize = FIntPoint::ZeroValue;
 
     void Attach(UGameViewportClient& GameClient)
     {
@@ -239,6 +240,16 @@ bool FRiverMarketRenderedTimings::RunTest(const FString&)
         if (!PC || !Cast<ACameraActor>(PC->GetViewTarget()) || !Traffic || Traffic->MarketDistanceCm<=0) return false;
         if (!Run->DrawHandle.IsValid())
         {
+            // PIE initially reports the editor viewport. Allow Slate and DPI scaling to settle,
+            // then lock the actual draw dimensions for all six cases.
+            const FIntPoint CurrentSize = Client->Viewport->GetSizeXY();
+            if (Run->PreviousSize != CurrentSize)
+            {
+                Run->PreviousSize = CurrentSize;
+                Run->StableFrames = 0;
+                return false;
+            }
+            if (++Run->StableFrames < 12) return false;
             Run->Attach(*Client);
             AddInfo(FString::Printf(TEXT("Rendered standalone PIE window %dx%d; camera %s; adapter %s; wall includes editor/game/render/present, RHI frames include all GPU work"),
                 Run->Size.X,Run->Size.Y,*PC->GetViewTarget()->GetActorNameOrLabel(),*GRHIAdapterName));

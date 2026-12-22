@@ -1,0 +1,526 @@
+{
+  "schema": 1,
+  "protocol": 1,
+  "id": "compute",
+  "plugin": "DreamComputeShader",
+  "title": "DreamComputeShader",
+  "description": "DreamComputeShader runs stateful GPU simulations from .dcs sources. Inspect resource bindings and event-driven dispatch, check pipeline code, and validate HLSL before feeding scene instances, meshes or textures. Probe actions execute trusted, self-contained programs on a private instance. They never change a level.",
+  "route": "/dream/compute",
+  "host": {
+    "commandlet": "DreamComputeHost"
+  },
+  "extensions": [
+    ".dcs"
+  ],
+  "sourceRoots": [
+    "DreamSource/Compute"
+  ],
+  "reference": [
+    {
+      "title": "Quick reference and first program",
+      "path": "Docs/cheatsheet.md"
+    },
+    {
+      "title": "Language",
+      "path": "Docs/language/index.md"
+    },
+    {
+      "title": "Device checks and bounded probes",
+      "path": "Docs/tools/dreammcp.md"
+    },
+    {
+      "title": "Diagnostic codes and fixes",
+      "path": "Docs/diagnostics/codes.json"
+    }
+  ],
+  "actions": [
+    {
+      "name": "info",
+      "description": "Report the engine, rendering capabilities and supported source identifiers.",
+      "needs": "engine",
+      "writes": false,
+      "long": false,
+      "args": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check",
+      "description": "Validate syntax, bindings and resource access without compiling HLSL or writing assets.",
+      "needs": "engine",
+      "writes": false,
+      "long": false,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dump",
+      "description": "Inspect resource types, capacities, inputs, dispatch domains, bindings and outputs.",
+      "needs": "engine",
+      "writes": false,
+      "long": false,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "diagnostics",
+      "description": "Check the saved source and report diagnostics for this revision, including the last device diagnostic when available.",
+      "needs": "engine",
+      "writes": false,
+      "long": false,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lookup",
+      "description": "Find declarations and error codes or inspect symbols in one source.",
+      "needs": "engine",
+      "writes": false,
+      "long": false,
+      "args": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Diagnostic code such as DCS3004, a declaration, or a port/resource name when file is provided."
+          },
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compile",
+      "description": "Compile and reflect on the active RHI without dispatching kernels or saving assets.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "step",
+      "description": "Advance a private GPU instance using scalar defaults. No level changes.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Persistent buffer, counter, 2D texture or texture array. Defaults to the first state."
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256,
+            "description": "Tick count applied after init and changed. Use zero for an existing snapshot."
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1,
+            "default": 0.016666666666666666,
+            "description": "Seconds per tick."
+          },
+          "slice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2047,
+            "default": 0,
+            "description": "Texture array layer."
+          },
+          "session": {
+            "type": "string",
+            "description": "Optional isolated in-memory probe name. A fresh instance is used if omitted."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256,
+            "default": 16
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "inspect",
+      "description": "Read a small slice of a persistent GPU resource as numbers.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Persistent buffer, counter, 2D texture or texture array. Defaults to the first state."
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256,
+            "description": "Tick count applied after init and changed. Use zero for an existing snapshot."
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1,
+            "default": 0.016666666666666666,
+            "description": "Seconds per tick."
+          },
+          "slice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2047,
+            "default": 0,
+            "description": "Texture array layer."
+          },
+          "session": {
+            "type": "string",
+            "description": "Optional isolated in-memory probe name. A fresh instance is used if omitted."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256,
+            "default": 16
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "preview",
+      "description": "Render a texture, scalar buffer or instance/position plot to an image artifact.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Persistent buffer, counter, 2D texture or texture array. Defaults to the first state."
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256,
+            "description": "Tick count applied after init and changed. Use zero for an existing snapshot."
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1,
+            "default": 0.016666666666666666,
+            "description": "Seconds per tick."
+          },
+          "slice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2047,
+            "default": 0,
+            "description": "Texture array layer."
+          },
+          "session": {
+            "type": "string",
+            "description": "Optional isolated in-memory probe name. A fresh instance is used if omitted."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "profile",
+      "description": "Time a bounded batch on the CPU and GPU. Compilation and inspection are excluded.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Persistent buffer, counter, 2D texture or texture array. Defaults to the first state."
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256,
+            "description": "Tick count applied after init and changed. Use zero for an existing snapshot."
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1,
+            "default": 0.016666666666666666,
+            "description": "Seconds per tick."
+          },
+          "slice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2047,
+            "default": 0,
+            "description": "Texture array layer."
+          },
+          "session": {
+            "type": "string",
+            "description": "Optional isolated in-memory probe name. A fresh instance is used if omitted."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compare",
+      "description": "Run two fresh instances with the same input and compare a resource byte for byte.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Persistent buffer, counter, 2D texture or texture array. Defaults to the first state."
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256,
+            "description": "Tick count applied after init and changed. Use zero for an existing snapshot."
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1,
+            "default": 0.016666666666666666,
+            "description": "Seconds per tick."
+          },
+          "slice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2047,
+            "default": 0,
+            "description": "Texture array layer."
+          },
+          "other": {
+            "type": "string",
+            "description": "Optional other .dcs source with the same selected output."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "reset",
+      "description": "Reinitialize the named private instance. No level changes.",
+      "needs": "render",
+      "writes": false,
+      "long": true,
+      "args": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Project-relative DreamSource/Compute/...dcs or Plugin.Name:...dcs. Use plugin:Basics/Hello.dcs to try a built-in."
+          },
+          "batch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 1,
+            "description": "Value of batch for layered programs."
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1,
+            "default": 0.016666666666666666,
+            "description": "Seconds per tick."
+          },
+          "session": {
+            "type": "string",
+            "description": "Optional isolated in-memory probe name. A fresh instance is used if omitted."
+          }
+        },
+        "required": [
+          "file",
+          "session"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

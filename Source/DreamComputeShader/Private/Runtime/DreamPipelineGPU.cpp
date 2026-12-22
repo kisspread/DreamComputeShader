@@ -1142,3 +1142,53 @@ bool FDreamPipelineGPU::SnapshotSync(FName Name, TArray<uint8>& OutBytes, FStrin
     }
     return true;
 }
+
+bool FDreamPipelineGPU::SnapshotTextureSync(FName Name, int32 Slice, TArray<uint8>& OutBytes, FString& Error) const
+{
+    check(IsInGameThread());
+    OutBytes.Reset();
+    Error.Reset();
+    const auto* R = Program ? Program->Plan.FindResource(Name) : nullptr;
+    if (!R || (R->Kind != EDreamResourceKind::Texture2D && R->Kind != EDreamResourceKind::Texture2DArray) ||
+        R->Life != EDreamResourceLife::State || R->Size.GetMin() < 1 || Slice < 0 || Slice >= R->Layers)
+    {
+        Error = TEXT("Inspection requires a valid layer of persistent internal texture storage: ") + Name.ToString();
+        return false;
+    }
+    const FIntPoint Size = R->Size;
+    const int32 Stride = R->Stride;
+    ENQUEUE_RENDER_COMMAND(DcsReadTexture)(
+        [StateRef = State, Name, Slice, Size, Stride, &OutBytes](FRHICommandListImmediate& Cmd)
+        {
+            const auto* Pooled = StateRef->Storage->Textures.Find(Name);
+            if (!Pooled) return;
+            FRHIGPUTextureReadback Download(TEXT("Dcs.InspectTexture"));
+            FRDGBuilder Graph(Cmd);
+            FRDGTextureRef Texture = Graph.RegisterExternalTexture(*Pooled);
+            if (Texture->Desc.Extent != Size || GPixelFormats[Texture->Desc.Format].BlockBytes != Stride)
+            {
+                Graph.Execute();
+                return;
+            }
+            AddEnqueueCopyPass(Graph, &Download, Texture, FResolveRect(0, 0, Size.X, Size.Y), Slice);
+            Graph.SetTextureAccessFinal(Texture, ERHIAccess::SRVMask);
+            Graph.Execute();
+            Cmd.SubmitAndBlockUntilGPUIdle();
+            int32 Pitch = 0, Height = 0;
+            if (const uint8* Data = static_cast<const uint8*>(Download.Lock(Pitch, &Height)))
+            {
+                if (Pitch >= Size.X && Height >= Size.Y)
+                {
+                    OutBytes.SetNumUninitialized(Size.X * Size.Y * Stride);
+                    for (int32 Y = 0; Y < Size.Y; ++Y)
+                        FMemory::Memcpy(OutBytes.GetData() + int64(Y) * Size.X * Stride,
+                            Data + int64(Y) * Pitch * Stride, Size.X * Stride);
+                }
+                Download.Unlock();
+            }
+        });
+    FlushRenderingCommands();
+    if (!OutBytes.IsEmpty()) return true;
+    Error = TEXT("Texture has no initialized internal storage: ") + Name.ToString();
+    return false;
+}

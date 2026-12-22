@@ -1,0 +1,6 @@
+pipeline Hello
+  state Values buffer<float> capacity=65 stride=4
+  param float Scale = 2
+  on init pass WriteValues run=Fill over=elements(Values) threads=(32,1,1)
+    write Result = Values
+    param Factor = Scale

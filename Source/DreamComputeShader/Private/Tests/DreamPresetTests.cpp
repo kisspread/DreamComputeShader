@@ -19,7 +19,7 @@ bool FDreamBundledPipelines::RunTest(const FString&)
         TEXT("MedievalTown"), TEXT("PlanterWorks"), TEXT("ShallowBasin"), TEXT("SplineStairs"),
         TEXT("Villagers"), TEXT("Watershed"), TEXT("WindCloth"), TEXT("CloudSurfing/CloudSurfing"),
         TEXT("TorchFlow/TorchFlow"), TEXT("FireRing/FireRing"), TEXT("Cistern/Cistern"),
-        TEXT("Logistics/Logistics"), TEXT("Tide/Tide"), TEXT("Reclaim/Impact"), TEXT("Basics/Hello")
+        TEXT("Logistics/Logistics"), TEXT("Tide/Tide"), TEXT("Reclaim/Impact"), TEXT("Basics/Hello"), TEXT("Basics/Ripple")
     };
     for (const TCHAR* Preset : Presets)
     {
