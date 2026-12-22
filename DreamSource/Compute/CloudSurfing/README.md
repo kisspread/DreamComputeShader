@@ -13,7 +13,7 @@ CloudDrift 实验在 `/Game/CloudDrift` 提供下列纹理。继续使用这组�
 | `Worley` | `VT_CloudSurfWorley` | 线性 RGBA8 的 64³ `UVolumeTexture` |
 | `Detail` | `VT_CloudSurfDetail` | 线性 RGBA8 的 128³ `UVolumeTexture` |
 
-重建数据时，在该版本的上游检出目录获取 `index.html`，用插件自带的 [烘焙脚本](../../Scripts/bake_cloud_surfing.py) 执行原版的 `FS_WEATHER`、`FS_SHAPE`、`FS_DET` 和 `FS_STATS`。脚本接收 `index.html` 路径及输出目录，依赖 `moderngl`、`numpy` 和 OpenGL 3.3 上下文。CloudDrift 的 `Scripts/build_scene.py` 从项目 `Saved/CloudSurfingBake` 导入天气图和体积图集，设置 `CLOUD_DRIFT_REIMPORT=1` 可重新导入。天气图应保持最高 mip 常驻（Never Stream），以免流送降级改变云场。独立宿主可导入同一组 TGA，使用 128、64、128 像素的方形切片重建对应体纹理，保留 RGBA 通道，关掉 sRGB 和虚拟纹理，为体纹理生成 `SimpleAverage` mip。采样由 `DcsLinearWrap` 插值并循环寻址。
+重建数据时，在该版本的上游检出目录获取 `index.html`，用插件自带的 [烘焙脚本](../../../Scripts/Build/bake_cloud_surfing.py) 执行原版的 `FS_WEATHER`、`FS_SHAPE`、`FS_DET` 和 `FS_STATS`。脚本接收 `index.html` 路径及输出目录，依赖 `moderngl`、`numpy` 和 OpenGL 3.3 上下文。CloudDrift 的 `Scripts/build_scene.py` 从项目 `Saved/CloudSurfingBake` 导入天气图和体积图集，设置 `CLOUD_DRIFT_REIMPORT=1` 可重新导入。天气图应保持最高 mip 常驻（Never Stream），以免流送降级改变云场。独立宿主可导入同一组 TGA，使用 128、64、128 像素的方形切片重建对应体纹理，保留 RGBA 通道，关掉 sRGB 和虚拟纹理，为体纹理生成 `SimpleAverage` mip。采样由 `DcsLinearWrap` 插值并循环寻址。
 
 ## 宿主调用
 

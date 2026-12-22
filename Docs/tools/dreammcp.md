@@ -21,7 +21,7 @@ Call dream_compute with an action and an args object. The server adds help and r
 
 The last seven actions need a rendering process. A headless host can serve the others. Each render probe initializes the program and runs changed once. Tick count defaults to one on a fresh probe. With a named session, inspect and preview default to zero further steps. Use reset after a source change. Session state is private to the process. Up to four sessions are retained. Compare always runs fresh.
 
-Only run trusted sources. A probe accepts self-contained programs with no host input, external texture, dirty range or rectangle. Limits include 64 MiB of declared resources per instance, 256 steps and 4096 potential passes. These limits do not constrain the kernel body. Inspection uses an explicit GPU fence, excluded from the timing interval. Returned resourceBytes counts declared storage, not actual GPU allocation. A point plot shows XY positions rather than a scene render. Integer channels in texture previews clamp to the display range.
+Only run trusted sources. A probe accepts self-contained programs with no host input, external texture, dirty range or rectangle. Limits include 64 MiB of declared resources per instance, 256 steps and 4096 potential passes. These limits do not constrain the kernel body. Inspection uses an explicit GPU fence, excluded from the timing interval. Returned resourceBytes counts declared storage, not actual GPU allocation. A point plot shows XY positions. Integer channels in texture previews clamp to the display range.
 
 ```json
 {"action":"preview","args":{"file":"plugin:Basics/Ripple.dcs","steps":30}}

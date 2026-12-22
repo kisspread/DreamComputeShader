@@ -73,7 +73,7 @@ try {
     $log=Join-Path $work "$id.log"
     @{action=$action;args=$params}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $request -Encoding utf8NoBOM
     $flags=@($hostProject,'-run=DreamPipeline',"-Request=$request","-Report=$report","-AbsLog=$log",
-        '-NoDreamMCP','-unattended','-nosplash','-nopause','-nosound','-NoP4','-NoRestoreOpenAssetTabs')
+        '-NoDreamMCP','-SCCProvider=None','-NoWrite','-unattended','-nosplash','-nopause','-nosound','-NoP4','-NoRestoreOpenAssetTabs')
     if ($Command -in @('check','dump','lookup','diagnostics')) {$flags+='-nullrhi'}
     else {$flags+=@('-AllowCommandletRendering','-RenderOffscreen','-d3d12','-sm6')}
     $cleanLog=$false
