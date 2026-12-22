@@ -72,7 +72,7 @@ void ADreamTide::Setup()
     const auto Path=Plug->GetBaseDir()/TEXT("DreamSource/Compute/Tide/Tide.dcs");
     auto* M=LoadObject<UMaterialInterface>(nullptr,TEXT("/DreamComputeShader/Examples/PipelineLab/Tide/M_Tide.M_Tide"));
     if(!M){ LastError=TEXT("Missing M_Tide");return; }
-    if(!Flow->GPU.LoadFile(Path,LastError)) return;
+    if(!Flow->GPU.LoadSharedFile(Path,LastError)) return;
     auto RT=[this](int X,int Y)
     {
         auto* Tex=NewObject<UTextureRenderTarget2D>(this,NAME_None,RF_Transient);

@@ -1,4 +1,5 @@
 #include "DreamPipelineGPU.h"
+#include "DreamComputeCache.h"
 #include "Scene/DreamTriangleMeshBuffers.h"
 
 #include "Backends/DreamComputeBackend.h"
@@ -237,6 +238,7 @@ FDreamPipelineGPU FDreamPipelineGPU::CreateInstance() const
     check(IsInGameThread());
     FDreamPipelineGPU Instance;
     Instance.Program = Program;
+    Instance.SharedSource = SharedSource;
     return Instance;
 }
 const FDreamPipelinePlan* FDreamPipelineGPU::GetPlan() const
@@ -258,6 +260,25 @@ bool FDreamPipelineGPU::AdoptProgram(const FDreamPipelineGPU& Other, FString& Er
         return false;
     }
     Program = Other.Program;
+    SharedSource = Other.SharedSource;
+    return true;
+}
+
+bool FDreamPipelineGPU::LoadSharedFile(const FString& File, FString& Error, int32 BatchSize, bool bReset)
+{
+    check(IsInGameThread());
+    if (BatchSize < 1 || BatchSize > 2048)
+    {
+        Error = TEXT("DCS2002: batch must be in [1,2048]");
+        return false;
+    }
+    auto Source = DreamCompute::FSourceProgram::Acquire(File,BatchSize);
+    uint64 Revision = 0;
+    const auto* Compiled = Source->Refresh(Revision,Error);
+    if (!Compiled) return false;
+    if (bReset) *this = Compiled->CreateInstance();
+    else if (!AdoptProgram(*Compiled,Error)) return false;
+    SharedSource = Source;
     return true;
 }
 
@@ -324,6 +345,7 @@ bool FDreamPipelineGPU::LoadPlan(const FDreamPipelinePlan& Plan, FString& Error,
     if (Incompatible || bReset)
         State = MakeShared<FDreamPipelineRenderState, ESPMode::ThreadSafe>();
     Program = New;
+    SharedSource.Reset();
     return true;
 }
 namespace DreamGraph

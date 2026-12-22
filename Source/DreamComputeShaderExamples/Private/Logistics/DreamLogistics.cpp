@@ -101,7 +101,7 @@ bool FNetwork::InitGPU(FDreamPipelineGPU& GPU,FString& Error) const
 {
     const auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if(!Plugin || !Num()) { Error=TEXT("Missing DCS or empty network"); return false; }
-    if(!GPU.LoadFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Logistics/Logistics.dcs"),Error,true)) return false;
+    if(!GPU.LoadSharedFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Logistics/Logistics.dcs"),Error,1,true)) return false;
     FDreamPipelineInvocation Init;
     Init.Trigger=TEXT("seed");
     auto Upload=[&](const TCHAR* Name,const void* Data,int32 Size)

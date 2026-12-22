@@ -1,3 +1,4 @@
+#nullable enable
 using UnrealBuildTool;
 using System;
 using System.IO;

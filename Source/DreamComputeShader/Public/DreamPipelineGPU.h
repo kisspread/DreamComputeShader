@@ -11,6 +11,7 @@ class UTexture2D;
 class UVolumeTexture;
 struct FDreamTriangleMeshBuffers;
 struct FDreamCompiledGraph;
+namespace DreamCompute { class FSourceProgram; }
 
 struct FDreamPipelineUpload
 {
@@ -81,6 +82,8 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
     FDreamPipelineGPU CreateInstance() const;
     /** Switch programs while retaining this instance's compatible state. */
     bool AdoptProgram(const FDreamPipelineGPU& Other, FString& Error);
+    /** Acquire a live source variant on the game thread. Reuse code only. Call LoadFile to force a fresh local read. */
+    bool LoadSharedFile(const FString& File, FString& Error, int32 BatchSize = 1, bool bResetIncompatibleState = false);
     bool LoadFile(const FString& File, FString& Error, bool bResetIncompatibleState = false);
     bool LoadPlan(const FDreamPipelinePlan& InPlan, FString& Error, bool bResetIncompatibleState = false);
     bool Execute(const FDreamPipelineInvocation& Invocation, FString& Error);
@@ -99,6 +102,7 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
 
   private:
     TSharedPtr<const FDreamCompiledGraph, ESPMode::ThreadSafe> Program;
+    TSharedPtr<DreamCompute::FSourceProgram> SharedSource;
     TSharedPtr<FDreamPipelineRenderState, ESPMode::ThreadSafe> State;
     TSharedPtr<FDreamGraphEventQueue, ESPMode::ThreadSafe> EventQueue;
     struct FSubmittedPass

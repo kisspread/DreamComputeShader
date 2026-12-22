@@ -82,6 +82,12 @@ bool FDreamComputeProgramCacheTest::RunTest(const FString&)
     TestEqual(TEXT("100 instances, one initial parse"), Program->GetParseCount(), 1u);
     TestEqual(TEXT("Only one program build"), Program->GetBuildCount(), 1u);
     TestTrue(TEXT("Batch variant cache keys"), FSourceProgram::Acquire(Filename, 3) != Program);
+    FDreamPipelineGPU HostA, HostB;
+    TestTrue(TEXT("Public shared API"), HostA.LoadSharedFile(Filename,Error));
+    TestTrue(TEXT("Second public API load"), HostB.LoadSharedFile(Filename,Error));
+    TestTrue(TEXT("Native hosts share compiled code"), HostA.GetPlan()==HostB.GetPlan() && HostA.GetPlan()==Instances[0].GetPlan());
+    TestTrue(TEXT("Native hosts have separate storage"), HostA.GetRenderState()!=HostB.GetRenderState());
+    TestFalse(TEXT("Reject invalid batch"), HostB.LoadSharedFile(Filename,Error,0));
     const FString Hash = Instances[0].GetPlan()->ProgramHash;
     if (!FFileHelper::SaveStringToFile(TEXT("pipeline Missing {"), *Filename)) return false;
     Program->Invalidate();
@@ -104,6 +110,58 @@ bool FDreamComputeProgramCacheTest::RunTest(const FString&)
     TestFalse(TEXT("Incompatible edit requires reset"), Instances[0].AdoptProgram(*Resized, Error));
     TestTrue(TEXT("Layout diagnostic"), Error.Contains(TEXT("DCS6001")));
     TestTrue(TEXT("Rejected layout did not destroy storage"), Instances[0].GetRenderState() == State);
+    return !HasAnyErrors();
+}
+// Measures discovery and cache costs only. No solver, render draws or snapshot fences in the timed loop.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamComputeSourceScaling, "DreamComputeShader.DCS.GPU.SourceScaling",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::PerfFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamComputeSourceScaling::RunTest(const FString&)
+{
+    using namespace DreamCompute;
+    const FString File = Sources::Resolve(TEXT("plugin:Crowd.dcs"));
+    const auto Source = FSourceProgram::Acquire(File);
+    FString Error;
+    uint64 Revision = 0;
+    const auto* Template = Source->Refresh(Revision, Error);
+    if (!Template) { AddError(Error); return false; }
+    const uint32 WarmParses = Source->GetParseCount();
+    const uint32 WarmBuilds = Source->GetBuildCount();
+    for (const int32 Count : {1, 10, 100, 1000})
+    {
+        TArray<FDreamPipelineGPU> Instances;
+        TArray<uint64> Revisions;
+        Instances.Reserve(Count);
+        Revisions.Init(Revision,Count);
+        const double Begin = FPlatformTime::Seconds();
+        for (int32 I=0; I<Count; ++I)
+        {
+            if (!Instances.AddDefaulted_GetRef().LoadSharedFile(File, Error))
+            { AddError(Error); return false; }
+        }
+        const double Loaded = FPlatformTime::Seconds();
+        int32 Misses = 0;
+        constexpr int32 Frames = 600;
+        for (int32 Frame=0; Frame<Frames; ++Frame)
+            for (uint64 Last : Revisions) Misses += Source->NeedsRefresh(Last) ? 1 : 0;
+        const double Checked = FPlatformTime::Seconds();
+        TestEqual(TEXT("No invalidation without edits"), Misses, 0);
+        TestEqual(TEXT("No warm parse"), Source->GetParseCount(), WarmParses);
+        TestEqual(TEXT("No warm program build"), Source->GetBuildCount(), WarmBuilds);
+        TestTrue(TEXT("All instances bind the same immutable plan"), !Instances.ContainsByPredicate(
+            [Template](const auto& I){return I.GetPlan() != Template->GetPlan();}));
+        // Replay the previous actor hot-path operation once per instance.
+        const double ReparseStart = FPlatformTime::Seconds();
+        int32 Compiled = 0;
+        for (int32 I=0; I<Count; ++I)
+        {
+            FDreamPipelinePlan P;
+            if (DreamPipelineLanguage::CompileFile(File,P,Error) && P.ProgramHash == Template->GetPlan()->ProgramHash) ++Compiled;
+        }
+        const double ReparseEnd = FPlatformTime::Seconds();
+        TestEqual(TEXT("Comparison path produced the same plan"), Compiled, Count);
+        AddInfo(FString::Printf(TEXT("DCS_SCALE instances=%d warmBindMs=%.6f idleCheckUsPerFrame=%.6f reparseSweepMs=%.6f warmParses=0 warmBuilds=0"),
+            Count,(Loaded-Begin)*1000.,(Checked-Loaded)*1000000./Frames,(ReparseEnd-ReparseStart)*1000.));
+    }
     return !HasAnyErrors();
 }
 #endif

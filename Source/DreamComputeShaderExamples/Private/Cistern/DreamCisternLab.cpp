@@ -56,7 +56,7 @@ void UDreamCisternComponent::Setup()
     auto* Sheet=Material(TEXT("M_Flood"));
     if(!Metal || !Glass || !Fluid || !Sheet)
     {
-        Device().PipelineError=TEXT("Run Scripts/BuildCistern.py to build the Cistern example.");
+        Device().PipelineError=TEXT("Run Scripts/Build/BuildCistern.py to build the Cistern example.");
         UE_LOG(LogTemp,Error,TEXT("%s"),*Device().PipelineError);
         return;
     }
@@ -135,7 +135,10 @@ void UDreamCisternComponent::ReloadWater()
     auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if(!Plugin) return;
     const FString Path=Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Cistern/Cistern.dcs");
-    if (!Runtime->Pipeline.LoadFile(Path,Device().PipelineError))
+    const bool bLoaded = Runtime->Pipeline.GetPlan()
+        ? Runtime->Pipeline.LoadFile(Path,Device().PipelineError)
+        : Runtime->Pipeline.LoadSharedFile(Path,Device().PipelineError);
+    if (!bLoaded)
     {
         UE_LOG(LogTemp,Error,TEXT("CISTERN_COMPILE_FAILED %s"),*Device().PipelineError);
         return;
