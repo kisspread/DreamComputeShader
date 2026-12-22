@@ -48,6 +48,9 @@ struct FTideState
     TSharedPtr<FTidePacer,ESPMode::ThreadSafe> Pacer;
     double Debt=0;
     uint32 StepIndex=0;
+    uint32 Generation=0, LastPacket=0, LastCounts[3]={};
+    int32 PendingSound=0;
+    bool bListening=false;
     bool bDense=false,bAudit=false,bSecondary=true;
     int32 Previous=0;
     bool bReady=false;
@@ -57,13 +60,63 @@ ADreamTide::ADreamTide()
     PrimaryActorTick.bCanEverTick=true;
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("TankOrigin")));
 }
+void ADreamTide::SplashAt(FVector2D Position)
+{
+    if(!Position.ContainsNaN() && Position.X>=0 && Position.X<=1 && Position.Y>=0 && Position.Y<=1)
+        Splash=FVector2D(Position.X*80.,Position.Y*40.);
+}
 void ADreamTide::RunCase(int32 Number)
 {
     Scenario=FMath::Clamp(Number,1,4);
-    if(Flow) Flow->Previous=0;
+    if(Flow){Flow->Previous=0; ++Flow->Generation;}
     Time=Tilt=Torque=Helm=Throttle=0;
     Splash=FVector2D(-100,-100);
     bPaused=false;
+}
+void ADreamTide::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if(Flow) ++Flow->Generation;
+    OnAcoustics.Clear();
+    Super::EndPlay(Reason);
+}
+
+static void ListenToTide(ADreamTide& Tank, FTideState& S, FDreamPipelineInvocation& Request)
+{
+    ++S.PendingSound;
+    Request.Events.Add(TEXT("Acoustics"),[Weak=TWeakObjectPtr<ADreamTide>(&Tank),State=TWeakPtr<FTideState>(Tank.Flow),
+        Generation=S.Generation,Step=S.StepIndex](FDreamPipelineEvents&& Data)
+    {
+        const auto Current=State.Pin();
+        if(!Current) return;
+        --Current->PendingSound;
+        auto* Owner=Weak.Get();
+        if(!Owner || Owner->bPaused || Current->Generation!=Generation || Current->StepIndex-Step>18 ||
+            !Current->bReady || Step<=Current->LastPacket) return;
+        uint32 Values[12];
+        if(Data.Bytes.Num()!=sizeof(Values) || !Data.Error.IsEmpty())
+        {
+            UE_LOG(LogTemp,Warning,TEXT("TIDE_SOUND_READBACK %s"),*Data.Error);
+            Owner->OnAcoustics.Broadcast({});
+            return;
+        }
+        FMemory::Memcpy(Values,Data.Bytes.GetData(),sizeof(Values));
+        constexpr float Units=1.f/(32768.f*4096.f);
+        FTideAcoustics Frame;
+        Frame.Step=Step;
+        Frame.Motion=FMath::Sqrt(Values[0]*Units);
+        Frame.Impact=FMath::Sqrt(Values[1]*Units);
+        Frame.Aeration=Values[2]*Units;
+        if(Values[3]>0)
+            Frame.Centre=FVector2f(float(Values[4])/Values[3],float(Values[5])/Values[3]);
+        const float Hz=72.f/float(Step-Current->LastPacket);
+        Frame.LaunchRate=(Values[8]-Current->LastCounts[0])*Hz;
+        Frame.LandingRate=(Values[9]-Current->LastCounts[1])*Hz;
+        Frame.BubbleRate=(Values[10]-Current->LastCounts[2])*Hz;
+        FMemory::Memcpy(Current->LastCounts,Values+8,sizeof(Current->LastCounts));
+        Current->LastPacket=Step;
+        FMemory::Memcpy(&Frame.Immersion,Values+11,sizeof(float));
+        Owner->OnAcoustics.Broadcast(Frame);
+    });
 }
 void ADreamTide::Setup()
 {
@@ -129,6 +182,14 @@ void ADreamTide::Tick(float Dt)
         UE_LOG(LogTemp,Display,TEXT("TIDE_CASE %d"),Scenario);
     }
     const bool Moving=!bPaused && GetWorld()->IsGameWorld();
+    const bool Listen=Moving && OnAcoustics.IsBound();
+    if(Reset || Listen!=S.bListening)
+    {
+        ++S.Generation;
+        S.bListening=Listen;
+        if(Reset){S.LastPacket=0; FMemory::Memzero(S.LastCounts);}
+        if(OnAcoustics.IsBound()) OnAcoustics.Broadcast({});
+    }
     constexpr double Step=1./72.;
     // Preserve substep debt across hitches. Never submit more than four steps
     // in a frame. After a long suspension, bound recovery to half a second.
@@ -142,8 +203,10 @@ void ADreamTide::Tick(float Dt)
         C.Trigger=Stage;
         auto& Inputs=C.Uploads.AddDefaulted_GetRef();
         Inputs.Name=TEXT("Pilot");
-        const FVector4f Data[]={FVector4f(Scenario,Tilt,Time,float(Step)),FVector4f(Splash.X,Splash.Y,Helm,Throttle),
-            FVector4f(float(S.bDense),float(S.bSecondary),float(S.StepIndex),float(S.bAudit))};
+        const FVector4f Control=Stage==TEXT("listen") ? FVector4f(FVector3f(ListenerCells),0.f) :
+            FVector4f(Splash.X,Splash.Y,Helm,Throttle);
+        const FVector4f Data[]={FVector4f(Scenario,Tilt,Time,float(Step)),Control,
+            FVector4f(float(S.bDense),float(S.bSecondary),float(S.StepIndex),float(S.bAudit || Listen))};
         Inputs.Bytes.Append(reinterpret_cast<const uint8*>(Data),sizeof(Data));
     };
     if(Reset) Call(TEXT("reset"));
@@ -163,6 +226,11 @@ void ADreamTide::Tick(float Dt)
         Call(TEXT("surface"));
         Batch.Last().ExternalTextures.Add(TEXT("LiquidAtlas"),Fog);
         Batch.Last().ExternalTextures.Add(TEXT("FluxMap"),Light);
+        if(Listen && S.StepIndex/3!=Before/3 && S.PendingSound<4)
+        {
+            Call(TEXT("listen"));
+            ListenToTide(*this,S,Batch.Last());
+        }
         if(S.bAudit && S.StepIndex/36!=Before/36)
         {
             Call(TEXT("audit"));
@@ -181,6 +249,7 @@ void ADreamTide::Tick(float Dt)
         if(!S.GPU.ExecuteBatch(MoveTemp(Batch),LastError))
         {
             S.bReady=false;
+            OnAcoustics.Broadcast({});
             UE_LOG(LogTemp,Error,TEXT("TIDE_FAILED %s"),*LastError);
         }
     }
@@ -215,6 +284,12 @@ ADreamTideCamera::ADreamTideCamera()
     PP.AutoExposureApplyPhysicalCameraExposure=false;
     PP.bOverride_AutoExposureBias=PP.bOverride_MotionBlurAmount=PP.bOverride_BloomIntensity=true;
     PP.AutoExposureBias=0;PP.MotionBlurAmount=0;PP.BloomIntensity=.18f;
+}
+void ADreamTideCamera::SetLensDistance(float Cells)
+{
+    if(!FMath::IsFinite(Cells)) return;
+    bTour=false;
+    Radius=FMath::Clamp(Cells,13.f,230.f);
 }
 void ADreamTideCamera::BeginPlay()
 {
@@ -265,7 +340,7 @@ void ADreamTideCamera::Tick(float Dt)
         if(X || Y || Wheel) bTour=false;
         Az+=X;
         El=FMath::Clamp(El+Y,-15.f,89.f);
-        Radius=FMath::Clamp(Radius+Wheel*6,13.f,230.f);
+        if(Wheel) SetLensDistance(Radius+Wheel*6);
         if(Press(EKeys::LeftMouseButton))
         {
             FVector O,D;
@@ -277,7 +352,7 @@ void ADreamTideCamera::Tick(float Dt)
                 if(FMath::Abs(D.Z)>.001)
                 {
                     const FVector P=O+D*((-12.-O.Z)/D.Z);
-                    Tank->Splash=FVector2D(P.Y+40,P.X+20);
+                    Tank->SplashAt(FVector2D((P.Y+40)/80.,(P.X+20)/40.));
                 }
             }
         }
@@ -294,6 +369,15 @@ void ADreamTideCamera::Tick(float Dt)
     }
     const FVector Eye=-FRotator(-El,Az,0).Vector()*Radius*10.;
     SetActorLocationAndRotation(Eye,(-Eye).Rotation());
+    // Lens.hlsl moves the virtual camera inside the tank on a close dolly.
+    FVector Ear(Eye.Y*.1,Eye.X*.1,Eye.Z*.1);
+    if(Radius<38)
+    {
+        Ear=FVector(Ear.X,Ear.Y,.001).GetSafeNormal()*FMath::Min(17.f,Radius);
+        Ear.Z=-16.;
+    }
+    else if(Tank->Scenario==4) Ear.Z-=11.;
+    Tank->ListenerCells=FRotator(FMath::RadiansToDegrees(-Tank->Tilt),0,0).RotateVector(Ear)+FVector(40,20,20);
     if((bCheck || bVideo) && !GIsEditor)
     {
         const bool Key=Frame==3 || Frame==26 || Frame==53 || Frame==84 || Frame==113 || Frame==166 || Frame==279 || Frame==355 ||

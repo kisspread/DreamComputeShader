@@ -274,7 +274,9 @@ void G2P(uint i:SV_DispatchThreadID)
     float crash=smoothstep(5.,23.,length(old-v));
     float bubbles=saturate(part.w*exp(-k.w*1.26)+k.w*3.4*aeration+.39*crash+wake*.134);
     P[i]=float4(p,bubbles);
-    V[i]=float4(v,0);
+    // Unused velocity lane holds a short peak between acoustic samples.
+    // Never feed this value back into mass, momentum or whitewater.
+    V[i]=float4(v,max(crash,vel.w*.65));
 }
 // Filter the 2x density field into an atlas of 80 horizontal slices.
 // One atomic accumulates two 16-bit lanes (density, entrained air).

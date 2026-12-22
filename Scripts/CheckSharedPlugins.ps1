@@ -5,6 +5,7 @@ param(
     [string]$EngineRoot,
     [switch]$CheckBuild,
     [string[]]$EditorLog,
+    [ValidatePattern('^[A-Za-z0-9_]+$')] [string[]]$DefaultEnabledExtras=@(),
     [ValidatePattern('^[A-Za-z0-9_]+$')] [string[]]$AdditionalPlugins=@()
 )
 $ErrorActionPreference='Stop'
@@ -58,7 +59,8 @@ foreach($name in $names){
     $dir=Get-SharedPluginDirectory $name
     $plugin=Get-Item -LiteralPath "$dir\$name.uplugin"
     $descriptor=Get-Content -LiteralPath $plugin.FullName -Raw|ConvertFrom-Json
-    if($plugin.LinkType -or $plugin.Directory.LinkType -or $descriptor.EnabledByDefault -ne $false){$problems.Add("Check location and default enablement of $name")}
+    $defaultOn=$name -in $AdditionalPlugins -and $name -in $DefaultEnabledExtras -and $name -notin 'DreamComputeShader','Compushady'
+    if($plugin.LinkType -or $plugin.Directory.LinkType -or $descriptor.EnabledByDefault -ne $defaultOn){$problems.Add("Check location and default enablement of $name")}
     if($name -eq 'DreamComputeShader'){
         foreach($module in 'DreamComputeShader','DreamComputeShaderEditor','DreamComputeShaderExamples'){
             if($module -notin $descriptor.Modules.Name){$problems.Add("Missing $module in $name")}
@@ -89,8 +91,11 @@ foreach($project in $ProjectRoot){
 foreach($log in $EditorLog){
     $lines=Get-Content -LiteralPath $log
     foreach($name in $names){
-        $expected=(Join-Path (Get-SharedPluginDirectory $name) "Binaries\Win64\UnrealEditor-$name.dll").Replace('\','/')
-        $matchesForModule=@($lines|Where-Object {$_ -like "*InternalLoadLibrary: '$name' (*"})
+        $dir=Get-SharedPluginDirectory $name
+        $modules=(Get-Content -Raw -LiteralPath "$dir\$name.uplugin" | ConvertFrom-Json).Modules.Name
+        $module=if($name -in $modules){$name}else{@($modules)[0]}
+        $expected=(Join-Path $dir "Binaries\Win64\UnrealEditor-$module.dll").Replace('\','/')
+        $matchesForModule=@($lines|Where-Object {$_ -like "*InternalLoadLibrary: '$module' (*"})
         if(!$matchesForModule.Count -or ($matchesForModule|Where-Object {!$_.Replace('\','/').Contains($expected)})){$problems.Add("Expected $expected in $log")}
     }
 }
