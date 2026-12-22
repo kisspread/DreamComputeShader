@@ -276,7 +276,7 @@ def main():
                 current=exp.inspect_integers("Values")[0]
                 if current-prev==9: break
                 prev=current
-            else: raise AssertionError("Source poll did not adopt same-size same-stamp DSL edit")
+            else: raise AssertionError("Source watcher did not adopt same-size same-stamp DSL edit")
         finally:
             perf.set_editor_property(throttle, saved_throttle, notify_mode=silent)
         checks["automatic_dcs_reload_without_apply"]=True

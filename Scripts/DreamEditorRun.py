@@ -1,5 +1,6 @@
 """Tick an editor task without blocking the render thread. Run from a disposable editor process."""
 import json
+import os
 import time
 import traceback
 from pathlib import Path
@@ -7,13 +8,17 @@ import unreal as ue
 
 
 def run_steps(name, steps, timeout=300):
-    saved = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir())) / "Validation"
+    project_saved = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir()))
+    saved = Path(os.environ.get("DCS_VALIDATION_DIR", project_saved / "Validation"))
     saved.mkdir(parents=True, exist_ok=True)
     result = saved / (name + ".json")
     result.write_text(json.dumps({"status": "running"}), encoding="utf-8")
     clock = time.monotonic()
     handle = None
     active = False
+    scripted = "-executepythonscript=" in ue.SystemLibrary.get_command_line().lower()
+    if scripted:
+        ue.EditorPythonScripting.set_keep_python_script_alive(True)
 
     def on_tick(delta):
         nonlocal active
@@ -33,7 +38,10 @@ def run_steps(name, steps, timeout=300):
             result.write_text(json.dumps(outcome, indent=2, ensure_ascii=False), encoding="utf-8")
             ue.log("DREAM_RESULT " + name + " " + str(outcome))
             ue.unregister_slate_post_tick_callback(handle)
-            ue.SystemLibrary.quit_editor()
+            if scripted:
+                ue.EditorPythonScripting.set_keep_python_script_alive(False)
+            else:
+                ue.SystemLibrary.quit_editor()
         else:
             active = False
 
