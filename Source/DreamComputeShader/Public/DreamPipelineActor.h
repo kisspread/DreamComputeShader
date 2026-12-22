@@ -5,6 +5,7 @@
 #include "DreamPipelineGPU.h"
 #include "DreamPipelineActor.generated.h"
 
+namespace DreamCompute { class FSourceProgram; }
 class USplineComponent;
 class UInputComponent;
 class APlayerController;
@@ -132,7 +133,9 @@ private:
     int32 LastVersion = INDEX_NONE;
     int32 LastSlots = 0;
     int32 LastOccupiedEnd = 0;
-    double NextReloadTime = 0;
+    TSharedPtr<DreamCompute::FSourceProgram> SourceProgram;
+    FString RequestedSource;
+    uint64 SourceRevision = 0;
     bool bForceOutputRefresh = true;
     bool bFullUpdate = true;
     bool bNeedsInitialization = true;
@@ -140,7 +143,7 @@ private:
     TSet<FName> RequestedEvents;
     double StepRemainder = 0;
     FDreamPipelineInvocation MakeTickInvocation(float DeltaSeconds);
-    bool Load(bool bReset);
+    bool Load(bool bReset, bool bForce = false);
     void BindOutputs();
     void PublishOutputs(const FDreamPipelineInvocation& I);
     bool ExecuteWithEvents(FDreamPipelineInvocation& I, FString& Error);

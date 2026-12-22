@@ -91,7 +91,7 @@ void FCisternDock::Install(ADreamCisternLab& Lab)
     D.Mist->SetVisibility(false);
     auto* Spray=LoadObject<UMaterialInterface>(nullptr,TEXT("/DreamSimulation/Examples/Reclaim/M_Spray.M_Spray"));
     const auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
-    if(Spray && D.Impact.LoadFile(Plugin->GetBaseDir()/TEXT("Pipelines/Reclaim/Impact.dcs"),Lab.PipelineError))
+    if(Spray && D.Impact.LoadFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Reclaim/Impact.dcs"),Lab.PipelineError))
     {
         D.Atlas=NewObject<UTextureRenderTarget2D>(&Lab,NAME_None,RF_Transient);
         Lab.DetailAtlas=D.Atlas;

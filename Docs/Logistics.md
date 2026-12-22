@@ -13,14 +13,14 @@
 
 每 250 ms 结算一次。每个站向下一站泵入来自外部水源的水，并向下一站输送外部提供的空桶。每个空桶占一个传送带槽，经过 8 次获准移动才能进入下游缓冲区。每站使用 20 L 水和 1 个空桶灌装 1 桶，成品仓和空桶缓冲区各有 8 个位置。取货开启时每两个时间步最多取走 1 桶。在一个时间步内，设备只用步初库存，刚到货的物品下步才能消耗。目标满仓时，源端不发送，因此在途物品不会丢失。
 
-[CPU 模型](../Source/DreamComputeShaderExamples/Private/DreamLogistics.cpp) 和 [GPU 实现](../Pipelines/Logistics/Logistics.hlsl) 使用相同整数规则。[DCS 管线](../Pipelines/Logistics/Logistics.dcs) 每步三道计算。第一道按 32 站为一组汇总用电申请，用轮转次序分配有限运行名额。第二道每个线程只写自己的站点，由冻结的上游订单取入流。第三道单独推进时钟。用水和包装分别校验以下不变量。
+[CPU 模型](../Source/DreamComputeShaderExamples/Private/Logistics/DreamLogistics.cpp) 和 [GPU 实现](../DreamSource/Compute/Logistics/Logistics.hlsl) 使用相同整数规则。[DCS 管线](../DreamSource/Compute/Logistics/Logistics.dcs) 每步三道计算。第一道按 32 站为一组汇总用电申请，用轮转次序分配有限运行名额。第二道每个线程只写自己的站点，由冻结的上游订单取入流。第三道单独推进时钟。用水和包装分别校验以下不变量。
 
 ```text
 初始水量 + 累计抽水 = 水箱库存 + 20 × (成品库存 + 已取走桶数)
 累计提供空桶 = 带上桶数 + 空桶缓存 + 成品库存 + 已取走桶数
 ```
 
-[观察模式](../Source/DreamComputeShaderExamples/Private/DreamLogisticsDemo.cpp) 的 GameMode 持有时钟与数据。相机只看一条测试走廊，站心间隔 36 m，观察焦点进入 5.9 m 内创建网格，离开 8.1 m 外释放。最多显示一个站点。水箱水位按 3000 L 容量的占比绘制。远处仍逐站更新，空间切换不会搬移或重置库存。程序运行期间有效，退出后不保存。
+[观察模式](../Source/DreamComputeShaderExamples/Private/Logistics/DreamLogisticsDemo.cpp) 的 GameMode 持有时钟与数据。相机只看一条测试走廊，站心间隔 36 m，观察焦点进入 5.9 m 内创建网格，离开 8.1 m 外释放。最多显示一个站点。水箱水位按 3000 L 容量的占比绘制。远处仍逐站更新，空间切换不会搬移或重置库存。程序运行期间有效，退出后不保存。
 
 ## 复验
 

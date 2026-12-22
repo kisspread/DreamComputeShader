@@ -1,4 +1,5 @@
 #include "DreamGround.h"
+#include "DreamComputeSources.h"
 
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -234,14 +235,7 @@ void ADreamGround::UpdateHeightRange()
 
 FString ADreamGround::BrushPath() const
 {
-    FString Relative=BrushFile;
-    if (Relative.RemoveFromStart(TEXT("plugin:")))
-    {
-        const auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
-        return FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir()/TEXT("Pipelines")/Relative);
-    }
-    FString Resolved = FPaths::IsRelative(BrushFile) ? FPaths::Combine(FPaths::ProjectDir(), BrushFile) : BrushFile;
-    return FPaths::ConvertRelativePathToFull(Resolved);
+    return DreamCompute::Sources::Resolve(BrushFile);
 }
 
 bool ADreamGround::ReloadBrush()

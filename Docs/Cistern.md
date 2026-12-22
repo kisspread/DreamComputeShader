@@ -23,7 +23,7 @@
 
 ### 储罐与空中水柱
 
-[水量与运动](../Source/DreamComputeShaderExamples/Private/DreamCisternModel.cpp) 使用厘米、秒、升和千克。主箱内底面积 130×156 cm²，初始水柱高 148 cm，共 3001.44 L。出水口中心高出箱底 19 cm，半径 8 cm。大气连通时取水面高于出口中心的高度 h，射速约为 0.87√(2gh)，体积流量为 0.79 × 开度 × 出口面积 × 射速。0.87 与 0.79 是表现和流量调校参数，未经真实装置标定。计算依据见 [MIT OpenCourseWare 排空实验](https://ocw.mit.edu/courses/res-12-001-topics-in-fluid-dynamics-fall-2024/mitres_12_001_f24_appendix.pdf#page=8) 与 [OpenStax 伯努利方程应用](https://openstax.org/books/college-physics-2e/pages/12-3-the-most-general-applications-of-bernoullis-equation)。
+[水量与运动](../Source/DreamComputeShaderExamples/Private/Cistern/DreamCisternModel.cpp) 使用厘米、秒、升和千克。主箱内底面积 130×156 cm²，初始水柱高 148 cm，共 3001.44 L。出水口中心高出箱底 19 cm，半径 8 cm。大气连通时取水面高于出口中心的高度 h，射速约为 0.87√(2gh)，体积流量为 0.79 × 开度 × 出口面积 × 射速。0.87 与 0.79 是表现和流量调校参数，未经真实装置标定。计算依据见 [MIT OpenCourseWare 排空实验](https://ocw.mit.edu/courses/res-12-001-topics-in-fluid-dynamics-fall-2024/mitres_12_001_f24_appendix.pdf#page=8) 与 [OpenStax 伯努利方程应用](https://openstax.org/books/college-physics-2e/pages/12-3-the-most-general-applications-of-bernoullis-equation)。
 
 水面降到出口中心就断流，约有 385.32 L 无法靠这个侧阀排出。启用供水后主箱上限为 90 L/s 的外部补水。每个物理步按实际流量扣减，生成携带体积和速度的水段。重力决定水段位置。穿过容器开口后，继续落到内壁或液面，再把水量转给容器。主锅和小盆都能二次溢流。同一份水可经过多次接取，因此累计接水与溢流计数不参加库存求和。
 
@@ -34,13 +34,13 @@
 
 ### 地面和物体
 
-[地面浅水](../Source/DreamComputeShaderExamples/Private/DreamFloodGrid.cpp) 在 6.4×4 m 平底托盘上使用 128×80 个 5 cm 单元。每条边只存一份带符号流量，流出与相邻格流入共用同一数值。先更新压力梯度和阻力，再按出水格的可用水量缩放出流。参考 [de Almeida 等人的局部惯性方法](https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2011WR011570)。这里加入游戏用途的限流、速度上限与阻尼，未对真实洪水数据校准。边缘超过 20 cm 的部分独立记入越界损失。
+[地面浅水](../Source/DreamComputeShaderExamples/Private/Cistern/DreamFloodGrid.cpp) 在 6.4×4 m 平底托盘上使用 128×80 个 5 cm 单元。每条边只存一份带符号流量，流出与相邻格流入共用同一数值。先更新压力梯度和阻力，再按出水格的可用水量缩放出流。参考 [de Almeida 等人的局部惯性方法](https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2011WR011570)。这里加入游戏用途的限流、速度上限与阻尼，未对真实洪水数据校准。边缘超过 20 cm 的部分独立记入越界损失。
 
 容器内腔近似圆台，底半径是开口半径的 75%。根据容积反求水位。根据[浮力与排水体积的关系](https://openstax.org/books/university-physics-volume-1/pages/14-4-archimedes-principle-and-buoyancy)，用自重加内部水重估计维持漂浮所需的吃水深度。水浅时保留触底摩擦，浮起后趋向局部流速。外部水位越过口沿可从地面积水反向进水。水箱支脚和固定锅底在网格中占有固体区域。移动容器采用阻力、近似浮力、圆形限位和液面裁切，不回写精确排水体积或船尾波。未实现翻覆、任意凹网格、密封气腔、完整刚体碰撞或多层楼板间的水路。
 
 ### 画面与性能
 
-[图形管线](../Pipelines/Cistern/Cistern.dcs) 使用两道计算，把 128×80 的水深、流速和泡沫重建到 256×160。第一道平流泡沫和湿痕，第二道输出法线、细波、可见性和水面高度。三张持久 RGBA16F 纹理共 0.9375 MiB，两张临时纹理共 0.625 MiB。每次活动上传约 160 KiB，另有 CPU 网格、几何和引擎资源。根据速度与入水能量生成最多 176 个装饰性飞沫，泡沫和这些水滴不重复计量。溢水汇成四个方向的水帘，速度与分配系数是近似；自由落体和落点交接仍由同一水量模型更新。技术参考 [Chentanez 与 Müller 的高度场与喷溅联合模拟](https://matthias-research.github.io/pages/publications/hfFluid.pdf)。本例使用程序化高光和透明混合，未做光线追踪折射。
+[图形管线](../DreamSource/Compute/Cistern/Cistern.dcs) 使用两道计算，把 128×80 的水深、流速和泡沫重建到 256×160。第一道平流泡沫和湿痕，第二道输出法线、细波、可见性和水面高度。三张持久 RGBA16F 纹理共 0.9375 MiB，两张临时纹理共 0.625 MiB。每次活动上传约 160 KiB，另有 CPU 网格、几何和引擎资源。根据速度与入水能量生成最多 176 个装饰性飞沫，泡沫和这些水滴不重复计量。溢水汇成四个方向的水帘，速度与分配系数是近似；自由落体和落点交接仍由同一水量模型更新。技术参考 [Chentanez 与 Müller 的高度场与喷溅联合模拟](https://matthias-research.github.io/pages/publications/hfFluid.pdf)。本例使用程序化高光和透明混合，未做光线追踪折射。
 
 - 物理固定 60 Hz，每帧最多补 6 步，超出时间记录为 DroppedSeconds。干地关阀不更新模拟。关闭后先走完在途水，等待流场稳定再休眠。开启地漏且已有地面水时保持更新。
 - 20 台测试把 1 个主箱和 19 个线性尺寸为 31% 的辅助箱放在同一托盘。各箱分别计量，每个喷口有独立轨迹，水面重建只做一次。三种配置都包含模型绘制。单箱和多箱的相机取景不同，20 台干地与开阀才是同取景对照。

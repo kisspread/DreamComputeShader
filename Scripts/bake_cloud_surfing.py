@@ -1,7 +1,7 @@
 """Evaluate Cloud Surfing's upstream GLSL bake passes and export linear RGBA tiles.
 
 This script needs an OpenGL 3.3 context, moderngl and numpy. The GLSL constants
-are read from an upstream checkout at runtime. See Pipelines/CloudSurfing/LICENSE.CloudSurfing.txt.
+are read from an upstream checkout at runtime. See DreamSource/Compute/CloudSurfing/LICENSE.CloudSurfing.txt.
 """
 import argparse
 import hashlib

@@ -1,5 +1,6 @@
 #include "DreamPipelineCommandlet.h"
 #include "DreamPipelineLanguage.h"
+#include "DreamComputeSources.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -20,9 +21,7 @@ int32 UDreamPipelineCommandlet::Main(const FString &Params)
         UE_LOG(LogTemp, Error, TEXT("Usage: -run=DreamPipeline -Source=<file.dcs> [-Dump=<output.txt>]"));
         return 2;
     }
-    if (FPaths::IsRelative(Filename))
-        Filename = FPaths::Combine(FPaths::ProjectDir(), Filename);
-    Filename = FPaths::ConvertRelativePathToFull(Filename);
+    Filename = DreamCompute::Sources::Resolve(Filename);
     FDreamPipelinePlan Plan;
     FString Diagnostics;
     if (!DreamPipelineLanguage::CompileFile(Filename, Plan, Diagnostics))

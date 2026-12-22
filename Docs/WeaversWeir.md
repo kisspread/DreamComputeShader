@@ -4,19 +4,19 @@
 
 ## 洗染池
 
-[浅水管线](../Pipelines/ShallowBasin.dcs) 把 6.3 米见方的水面表示为 64 × 64 个采样点。每格保存水深、两个水平方向的流量及床面高度。局部拨水改变水平动量。每个 1/60 秒的模拟步分两次交换相邻格之间的通量，实心壁面反射法向流量。不同床高上的静水能保持同一水平面。[守恒通量与表面输出](../Pipelines/ShallowBasin.hlsl)
+[浅水管线](../DreamSource/Compute/ShallowBasin.dcs) 把 6.3 米见方的水面表示为 64 × 64 个采样点。每格保存水深、两个水平方向的流量及床面高度。局部拨水改变水平动量。每个 1/60 秒的模拟步分两次交换相邻格之间的通量，实心壁面反射法向流量。不同床高上的静水能保持同一水平面。[守恒通量与表面输出](../DreamSource/Compute/ShallowBasin.hlsl)
 
 场景是一座封闭、有水的浅池。它演示水深、传播、反射和绕过障碍；GPU-PCG 的地形采集和大范围活跃分块调度是另一层工作。这里的水面以每格一个高度表达，翻卷浪花、喷溅颗粒和三维旋涡不在该模型范围内。
 
 ## 晾布
 
-[布料管线](../Pipelines/WindCloth.dcs) 在 33 × 25 格点上保存位置和速度。上沿的 33 个点固定。重力、阻尼和局部风压给出预测位置，随后用位置约束修正经纬、对角和弯曲距离，投影球体接触，最后用修正后的位移更新速度。四次约束派发各做三轮 Jacobi 迭代；相邻工作组读取重叠边缘，各自写自己的中心区域。[PBD 求解器](../Pipelines/SailPBD.hlsl)
+[布料管线](../DreamSource/Compute/WindCloth.dcs) 在 33 × 25 格点上保存位置和速度。上沿的 33 个点固定。重力、阻尼和局部风压给出预测位置，随后用位置约束修正经纬、对角和弯曲距离，投影球体接触，最后用修正后的位移更新速度。四次约束派发各做三轮 Jacobi 迭代；相邻工作组读取重叠边缘，各自写自己的中心区域。[PBD 求解器](../DreamSource/Compute/SailPBD.hlsl)
 
 陶球半径 42 厘米，求解器使用 44 厘米的接触距离。碰撞测试针对布的粒子和这一个球。自碰撞、撕裂、角色骨骼与任意碰撞体需要相应的求解和输入。有限次迭代允许一定伸长，强阵风下应以实测应变判断是否适合特定布料。
 
 ## 两套模拟共用什么
 
-`DreamGridSurface` 建一次规则三角网格。每个求解器在 GPU 上生成两张四通道浮点纹理，分别存格点的局部位移（厘米）和有符号局部法线。动态材质实例将它们绑定给 `DisplacementMap` 与 `NormalMap`。顶点材质采样位移并转换到世界空间，像素材质使用法线。UV0 对齐纹素中心，UV1 提供从 0 到 1 的图案坐标。每帧只改 GPU 字段；CPU 碰撞不会自动跟着视觉网格变形。[表面适配](../Source/DreamComputeShader/Private/DreamGridSurface.cpp)
+`DreamGridSurface` 建一次规则三角网格。每个求解器在 GPU 上生成两张四通道浮点纹理，分别存格点的局部位移（厘米）和有符号局部法线。动态材质实例将它们绑定给 `DisplacementMap` 与 `NormalMap`。顶点材质采样位移并转换到世界空间，像素材质使用法线。UV0 对齐纹素中心，UV1 提供从 0 到 1 的图案坐标。每帧只改 GPU 字段；CPU 碰撞不会自动跟着视觉网格变形。[表面适配](../Source/DreamComputeShader/Private/Adapters/DreamGridSurface.cpp)
 
 两个 Actor 的 `FixedStepHz` 都为 60。在 15 FPS 下，一次显示帧通常推进四个物理步。默认最多补八步；超出的整步时间计入 `DroppedSimulationSeconds`，保留不足一步的余数。主动调试可调用 `StepSimulation(dt)` 做单步，或调用 `AdvanceSimulation(elapsed)` 走与实际播放相同的时钟。
 

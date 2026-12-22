@@ -12,14 +12,14 @@ bool FDreamBundledPipelines::RunTest(const FString&)
 {
     const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if (!TestTrue(TEXT("DCS plugin available"), Plugin.IsValid())) return false;
-    const FString Root = Plugin->GetBaseDir() / TEXT("Pipelines");
-    // Limit the check to shipped presets. Local drafts in Pipelines are not test inputs.
+    const FString Root = Plugin->GetBaseDir() / TEXT("DreamSource/Compute");
+    // Limit the check to shipped presets. Local drafts under DreamSource/Compute are not test inputs.
     const TCHAR* Presets[] = {
         TEXT("ArchWorkshop"), TEXT("Crowd"), TEXT("FishSchool"), TEXT("Ground"),
         TEXT("MedievalTown"), TEXT("PlanterWorks"), TEXT("ShallowBasin"), TEXT("SplineStairs"),
         TEXT("Villagers"), TEXT("Watershed"), TEXT("WindCloth"), TEXT("CloudSurfing/CloudSurfing"),
         TEXT("TorchFlow/TorchFlow"), TEXT("FireRing/FireRing"), TEXT("Cistern/Cistern"),
-        TEXT("Logistics/Logistics")
+        TEXT("Logistics/Logistics"), TEXT("Tide/Tide"), TEXT("Reclaim/Impact"), TEXT("Basics/Hello")
     };
     for (const TCHAR* Preset : Presets)
     {

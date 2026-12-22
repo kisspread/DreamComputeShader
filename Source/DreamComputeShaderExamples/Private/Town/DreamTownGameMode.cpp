@@ -111,10 +111,10 @@ void ADreamTownHUD::DrawHUD()
     if (S && S->Brush==ETownBrush::Houses)
         Title+=FString::Printf(TEXT("   |   Row %d: %d windows, floor +%.0f cm"),S->Id,S->Windows,S->FoundationHeight);
     const float BoxWidth=FMath::Min(Canvas->SizeX-24.f,620.f);
-    DrawRect(FLinearColor(.018,.029,.034,.86),12,12,BoxWidth,T->BrushMessage.IsEmpty()?88:108);
-    DrawText(Title,FLinearColor(1,.82,.48),24,18,GEngine->GetMediumFont());
+    DrawRect(FLinearColor(0.018f,0.029f,0.034f,0.86f),12,12,BoxWidth,T->BrushMessage.IsEmpty()?88:108);
+    DrawText(Title,FLinearColor(1,0.82f,0.48f),24,18,GEngine->GetMediumFont());
     DrawText(TEXT("1 Road   2 Wall   3 Houses   4 Select   |   Left-drag to paint"),FLinearColor::White,24,40);
     DrawText(TEXT("[ ] Windows     - / = Floor     Delete stroke     Ctrl+Z / Ctrl+Y"),FLinearColor::White,24,58);
-    DrawText(TEXT("Wheel zoom    Middle-drag pan    V regrow ivy    Backspace cancel"),FLinearColor(.72,.8,.78),24,76);
+    DrawText(TEXT("Wheel zoom    Middle-drag pan    V regrow ivy    Backspace cancel"),FLinearColor(0.72f,0.8f,0.78f),24,76);
     if (!T->BrushMessage.IsEmpty()) DrawText(T->BrushMessage,FLinearColor::Yellow,24,96);
 }

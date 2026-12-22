@@ -61,9 +61,9 @@ void ADreamMarketHUD::DrawHUD()
         Sim->TrackedId ? FString::Printf(TEXT("Tracking #%lld"),Sim->TrackedId) : TEXT("Click a villager");
     const FString Title=FString::Printf(TEXT("River Market    %d residents    |    %s"),Sim->PopulationCount,*Tracking);
     const float Width=FMath::Min(Canvas->SizeX-24.f,610.f);
-    DrawRect(FLinearColor(.027,.032,.029,.86),12,12,Width,Sim->Notice.IsEmpty()?98:116);
-    DrawText(Title,FLinearColor(1,.84,.55),24,18,GEngine->GetMediumFont());
-    DrawText(Route,FLinearColor(.78,.94,.79),24,40);
+    DrawRect(FLinearColor(0.027f,0.032f,0.029f,0.86f),12,12,Width,Sim->Notice.IsEmpty()?98:116);
+    DrawText(Title,FLinearColor(1,0.84f,0.55f),24,18,GEngine->GetMediumFont());
+    DrawText(Route,FLinearColor(0.78f,0.94f,0.79f),24,40);
     DrawText(TEXT("B main bridge   J upper bridge   F cycle villager   N recruit   X retire selected"),FLinearColor::White,24,58);
     DrawText(PC->bPicking?TEXT("Hold Space to hurry   |   1-4 town brushes   |   Wheel zoom   Middle-drag pan"):
         TEXT("Left-drag paints   |   5 returns to villager selection"),FLinearColor::White,24,76);

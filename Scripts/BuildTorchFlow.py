@@ -5,7 +5,7 @@ import unreal as u
 BASE = "/DreamComputeShader/Examples/PipelineLab"
 ROOT = BASE + "/TorchFlow"
 MAP = BASE + "/L_TorchFlow"
-SHADERS = Path(__file__).resolve().parent.parent / "Pipelines" / "TorchFlow"
+SHADERS = Path(__file__).resolve().parent.parent / "DreamSource/Compute" / "TorchFlow"
 G = u.MaterialEditingLibrary
 A = u.EditorAssetLibrary
 P = u.MaterialProperty

@@ -24,10 +24,10 @@ output Wall = triangle_mesh(Stone, Positions, Normals, Indices, IndexCount);
 
 拱墙示例的计算分工如下。
 
-1. 改洞口半径、中心、开关或分段数时，`CountGeometry` 计算有效数，`CutAperture` 生成表面、两端和洞壁，并保存原始顶点与三角形索引。生成规则是为这个拱形写的解析几何。[管线声明](../Pipelines/ArchWorkshop.dcs) · [几何生成与测量](../Pipelines/ArchMasonry.hlsl)
+1. 改洞口半径、中心、开关或分段数时，`CountGeometry` 计算有效数，`CutAperture` 生成表面、两端和洞壁，并保存原始顶点与三角形索引。生成规则是为这个拱形写的解析几何。[管线声明](../DreamSource/Compute/ArchWorkshop.dcs) · [几何生成与测量](../DreamSource/Compute/ArchMasonry.hlsl)
 2. 单改弯曲量时，`BendStone` 从原始位置计算形变，`RebuildNormals` 读取形变后的位置和既有索引重算法线。恢复弯曲量可以回到原形，索引仍然相同。
 3. 发布到场景时，RDG 在 GPU 上把顶点数据整理为 UE 的绘制格式，写入索引缓冲和间接绘制参数。场景代理把它们交给 UE 光栅化。源缓冲继续保留，下一道计算可以直接读取。C++ 渲染消费者可以通过组件的 `GetMeshSource()` 取得源缓冲的名称及持有其生命周期的状态。[发布 Shader](../Shaders/Private/PackTriangles.usf) · [组件接口](../Source/DreamComputeShader/Public/DreamTriangleMeshComponent.h)
-4. 按 V 时，独立的 `SurveySolid` 读取当前顶点、索引与计数。CPU 异步取回一条 16 字节的测量记录。平时绘制、开洞、移动和弯曲都无须把网格读回 CPU。[输入与测量结果显示](../Source/DreamComputeShaderExamples/Private/DreamArchGameMode.cpp)
+4. 按 V 时，独立的 `SurveySolid` 读取当前顶点、索引与计数。CPU 异步取回一条 16 字节的测量记录。平时绘制、开洞、移动和弯曲都无须把网格读回 CPU。[输入与测量结果显示](../Source/DreamComputeShaderExamples/Private/Geometry/DreamArchGameMode.cpp)
 
 ## 实测与适用范围
 

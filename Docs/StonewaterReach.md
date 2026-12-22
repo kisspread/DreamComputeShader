@@ -19,9 +19,9 @@
 
 ## 流动与地表
 
-网格为 192 × 128，采样间距 20 厘米。宿主在初始化或手动 **Refresh Captured Terrain** 时向标有 `WatershedBed` 的碰撞三角形做竖直采样，每个位置取最高命中；另存带闸与不带闸的床面。普通演化从 GPU 常驻的高程 Buffer 读取，不会每帧回读水或重新采集整个场景。闸板切换只上传发生变化的各行。地形缺少覆盖会报告位置，保留上一次有效采样。[地形捕获与场景源](../Source/DreamComputeShaderExamples/Private/DreamWatershed.cpp)
+网格为 192 × 128，采样间距 20 厘米。宿主在初始化或手动 **Refresh Captured Terrain** 时向标有 `WatershedBed` 的碰撞三角形做竖直采样，每个位置取最高命中；另存带闸与不带闸的床面。普通演化从 GPU 常驻的高程 Buffer 读取，不会每帧回读水或重新采集整个场景。闸板切换只上传发生变化的各行。地形缺少覆盖会报告位置，保留上一次有效采样。[地形捕获与场景源](../Source/DreamComputeShaderExamples/Private/Water/DreamWatershed.cpp)
 
-每格保存水深、两个方向的水平流量和泡沫。GPU 在相邻格面上计算质量与动量通量，处理水从湿区进入干区、阻壁和可选的东边界排水。一个 1/60 秒模拟步有两个流动半步。流速、陡落和水深参与生成泡沫，泡沫随流动传输并衰减。湿痕在退水后慢于水面消退。材质使用真实自由水面高度、法线、速度、泡沫与湿痕来决定哪儿显示水、哪儿只有湿岸。这种二维浅水模型可以贴着陡床表现跌水；飞离悬崖的独立水柱、翻卷与空气夹带需要其他表示。[处理管线](../Pipelines/Watershed.dcs) · [数值内核](../Pipelines/Watershed.hlsl)
+每格保存水深、两个方向的水平流量和泡沫。GPU 在相邻格面上计算质量与动量通量，处理水从湿区进入干区、阻壁和可选的东边界排水。一个 1/60 秒模拟步有两个流动半步。流速、陡落和水深参与生成泡沫，泡沫随流动传输并衰减。湿痕在退水后慢于水面消退。材质使用真实自由水面高度、法线、速度、泡沫与湿痕来决定哪儿显示水、哪儿只有湿岸。这种二维浅水模型可以贴着陡床表现跌水；飞离悬崖的独立水柱、翻卷与空气夹带需要其他表示。[处理管线](../DreamSource/Compute/Watershed.dcs) · [数值内核](../DreamSource/Compute/Watershed.hlsl)
 
 ## 稀疏工作组
 
@@ -31,7 +31,7 @@
 
 - **Save Opening Flow** 将当前的高精度水态嵌入此 Actor，保存地图后可在下次打开时接续。交互中的 K / J 是本次会话的精确检查点。改变实际床面并重新采样后，旧地形的检查点会被拒绝。
 - **Bake Surface To Static Mesh** 在 `/Game/Dream/Bakes` 生成新的水面资产，网格顶点记录局部表面高度。材质槽 `ReachFlowV1` 标识顶点色编码：R/G 为有符号水平速度，B 为湿润度，A 为泡沫。速度量化步长约 3.15 cm/s。
-- 在世界中摆放/旋转编辑后的网格，在河流 Actor 的 **Mesh Sources** 选择这些 Static Mesh Actor，再点 **Restore Surface From Meshes**。没有选择时可直接使用最近一次烘出的网格。工具读取实际网格三角形和组件变换，有重叠时保留最高面，按现有河床重新得出水深。普通未编码网格以静水导入，没有水面覆盖的格点清空。网格往返只携带湿面的有限精度数据，干岸历史和累计收支使用检查点保存。[编辑器网格工具](../Source/DreamComputeShaderExamples/Private/ReachWaterMeshLibrary.cpp)
+- 在世界中摆放/旋转编辑后的网格，在河流 Actor 的 **Mesh Sources** 选择这些 Static Mesh Actor，再点 **Restore Surface From Meshes**。没有选择时可直接使用最近一次烘出的网格。工具读取实际网格三角形和组件变换，有重叠时保留最高面，按现有河床重新得出水深。普通未编码网格以静水导入，没有水面覆盖的格点清空。网格往返只携带湿面的有限精度数据，干岸历史和累计收支使用检查点保存。[编辑器网格工具](../Source/DreamComputeShaderExamples/Private/Water/ReachWaterMeshLibrary.cpp)
 
 ## 与 GPU-PCG 的关系及复验
 

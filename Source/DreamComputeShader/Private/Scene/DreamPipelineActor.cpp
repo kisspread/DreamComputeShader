@@ -11,7 +11,8 @@
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
-#include "Interfaces/IPluginManager.h"
+#include "DreamComputeSources.h"
+#include "Runtime/DreamComputeCache.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
 #include "Misc/Paths.h"
@@ -32,17 +33,6 @@
 
 namespace
 {
-FString SourcePath(const FString& File)
-{
-    FString Relative = File;
-    if (Relative.RemoveFromStart(TEXT("plugin:")))
-    {
-        const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
-        return FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir() / TEXT("Pipelines") / Relative);
-    }
-    return FPaths::ConvertRelativePathToFull(FPaths::IsRelative(File) ? FPaths::ProjectDir()/File : File);
-}
-
 void UploadSlice(FDreamPipelineInvocation& Invocation, FName Name, const TArray<FVector4f>& Source, int32 First, int32 Count)
 {
     if (!Count) return;
@@ -171,12 +161,19 @@ FDreamPipelineInvocation ADreamPipelineActor::MakeInvocation(FName Trigger) cons
     return I;
 }
 
-bool ADreamPipelineActor::Load(bool bReset)
+bool ADreamPipelineActor::Load(bool bReset, bool bForce)
 {
     if (IsTemplate() || PipelineFile.IsEmpty() || !FApp::CanEverRender()) return false;
-    FDreamPipelinePlan Candidate;
+    if (!SourceProgram || PipelineFile != RequestedSource)
+    {
+        SourceProgram = DreamCompute::FSourceProgram::Acquire(PipelineFile);
+        RequestedSource = PipelineFile;
+        SourceRevision = 0;
+    }
     FString Error;
-    if (!DreamPipelineLanguage::CompileFile(SourcePath(PipelineFile), Candidate, Error)) return Fail(Error);
+    const auto* Compiled = SourceProgram->Refresh(SourceRevision, Error, bForce && SourceRevision != 0);
+    if (!Compiled) return Fail(Error);
+    const FDreamPipelinePlan& Candidate = *Compiled->GetPlan();
     if (!bReset && !bNeedsInitialization && GPU.GetPlan() && GPU.GetPlan()->ProgramHash == Candidate.ProgramHash && LastSource == PipelineFile)
     {
         LastError.Reset();
@@ -184,13 +181,8 @@ bool ADreamPipelineActor::Load(bool bReset)
     }
     const bool bNewState = !GPU.GetPlan() || bReset || bNeedsInitialization;
     const bool bRebindActions = bNewState || Candidate.Actions != GPU.GetPlan()->Actions;
-    if (bReset)
-    {
-        FDreamPipelineGPU Fresh;
-        if (!Fresh.LoadPlan(Candidate, Error, true)) return Fail(Error);
-        GPU = MoveTemp(Fresh);
-    }
-    else if (!GPU.LoadPlan(Candidate, Error)) return Fail(Error);
+    if (bReset) GPU = Compiled->CreateInstance();
+    else if (!GPU.AdoptProgram(*Compiled, Error)) return Fail(Error);
     if (bRebindActions)
     {
         DetachActionPlayer();
@@ -215,14 +207,14 @@ bool ADreamPipelineActor::Load(bool bReset)
     return UpdateInputs(true);
 }
 
-bool ADreamPipelineActor::ReloadPipeline() { return Load(false); }
-bool ADreamPipelineActor::ResetPipeline() { return Load(true); }
+bool ADreamPipelineActor::ReloadPipeline() { return Load(false, true); }
+bool ADreamPipelineActor::ResetPipeline() { return Load(true, true); }
 
 bool ADreamPipelineActor::RunCustomEvent(FName Trigger)
 {
     if (Trigger==TEXT("init") || Trigger==TEXT("tick") || Trigger==TEXT("changed"))
         return Fail(TEXT("Use ResetPipeline, StepSimulation, or UpdateInputs for lifecycle events."));
-    if ((!GPU.GetPlan() || bNeedsInitialization) && !ReloadPipeline()) return false;
+    if ((!GPU.GetPlan() || bNeedsInitialization) && !Load(false)) return false;
     if (!GPU.GetPlan()->Passes.ContainsByPredicate([Trigger](const FDreamPassDecl& P){return P.Trigger==Trigger;}))
         return Fail(TEXT("No pipeline event named ")+Trigger.ToString());
     auto I=MakeInvocation(Trigger);
@@ -235,7 +227,7 @@ bool ADreamPipelineActor::RunCustomEvent(FName Trigger)
 #if WITH_EDITOR
 void ADreamPipelineActor::OpenPipelineFile() const
 {
-    const FString File = SourcePath(PipelineFile);
+    const FString File = DreamCompute::Sources::Resolve(PipelineFile);
     const bool bExists = !PipelineFile.IsEmpty() && IFileManager::Get().FileExists(*File);
     if (bExists)
     {
@@ -421,7 +413,7 @@ void ADreamPipelineActor::PublishOutputs(const FDreamPipelineInvocation& I)
 bool ADreamPipelineActor::UpdateInputs(bool bFull)
 {
     const FDreamPipelinePlan* P = GPU.GetPlan();
-    if (!P || bNeedsInitialization) return ReloadPipeline();
+    if (!P || bNeedsInitialization) return Load(false);
     bFull |= bFullUpdate;
     auto I = MakeInvocation(TEXT("changed"));
     for (const auto& Pair : I.Scalars)
@@ -631,7 +623,7 @@ FDreamPipelineInvocation ADreamPipelineActor::MakeTickInvocation(float DeltaSeco
 
 bool ADreamPipelineActor::StepSimulation(float DeltaSeconds)
 {
-    if ((!GPU.GetPlan() || bNeedsInitialization) && !ReloadPipeline()) return false;
+    if ((!GPU.GetPlan() || bNeedsInitialization) && !Load(false)) return false;
     auto I = MakeTickInvocation(DeltaSeconds);
     FString Error;
     if (!ExecuteWithEvents(I,Error)) return Fail(Error);
@@ -644,7 +636,7 @@ bool ADreamPipelineActor::AdvanceSimulation(float ElapsedSeconds)
 {
     if (!FMath::IsFinite(ElapsedSeconds) || ElapsedSeconds<0) return Fail(TEXT("Expected a finite, nonnegative frame delta."));
     if (FixedStepHz<=0) { StepRemainder=0; return StepSimulation(ElapsedSeconds); }
-    if ((!GPU.GetPlan() || bNeedsInitialization) && !ReloadPipeline()) return false;
+    if ((!GPU.GetPlan() || bNeedsInitialization) && !Load(false)) return false;
     const double Step=1.0/FMath::Clamp(FixedStepHz,1,480);
     const double Total=StepRemainder+ElapsedSeconds;
     const double Due=FMath::FloorToDouble(Total/Step+1.e-6);
@@ -683,13 +675,9 @@ void ADreamPipelineActor::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (IsTemplate() || !GetWorld() || !FApp::CanEverRender() || IsRunningCommandlet()) return;
-    const double Now = FPlatformTime::Seconds();
-    if (Now >= NextReloadTime)
-    {
-        NextReloadTime = Now + 0.75;
+    if (!PipelineFile.IsEmpty() && (!SourceProgram || RequestedSource != PipelineFile || SourceProgram->NeedsRefresh(SourceRevision)))
         Load(false);
-    }
-    if (const auto* P = GPU.GetPlan())
+    if (const auto* P = GPU.GetPlan(); P && !bNeedsInitialization)
     {
         UpdateInputs();
         if (!bRunSimulation) RefreshActionPlayer();

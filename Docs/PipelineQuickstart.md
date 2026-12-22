@@ -60,8 +60,8 @@
 新增 Dream Ground 默认使用 `plugin:Ground.dcs`。Road 和 Shape 在相同脏矩形上按顺序更新跨帧的地面纹理。既有 `.hlsl` 笔刷入口继续可读，可在[地面编辑指南](GroundEditing.md)查看编辑、撤销和资产烘焙。
 
 ```powershell
-.\Scripts\dcs.ps1 check X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\Pipelines\SplineStairs.dcs
-.\Scripts\dcs.ps1 dump X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\Pipelines\Crowd.dcs
+.\Scripts\dcs.ps1 check X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\DreamSource\Compute\SplineStairs.dcs
+.\Scripts\dcs.ps1 dump X:\UnrealEngine\Engine\Plugins\Marketplace\DreamComputeShader\DreamSource\Compute\Crowd.dcs
 ```
 
 check 在独立进程中检查 DSL 结构和连接。dump 列出静态执行计划。HLSL 编译和反射一致性在目标 GPU 环境加载时检查。Actor 的 DumpPlan() 也返回最近一次执行的工作范围和关联资源。InspectFloats / InspectIntegers 是显式同步调试快照。详见 PipelineLanguage.md 的语法。

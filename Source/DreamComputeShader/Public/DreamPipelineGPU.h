@@ -79,6 +79,8 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
     FDreamPipelineGPU();
     /** Reuse immutable shader code with entirely independent persistent buffers and event delivery. */
     FDreamPipelineGPU CreateInstance() const;
+    /** Switch programs while retaining this instance's compatible state. */
+    bool AdoptProgram(const FDreamPipelineGPU& Other, FString& Error);
     bool LoadFile(const FString& File, FString& Error, bool bResetIncompatibleState = false);
     bool LoadPlan(const FDreamPipelinePlan& InPlan, FString& Error, bool bResetIncompatibleState = false);
     bool Execute(const FDreamPipelineInvocation& Invocation, FString& Error);

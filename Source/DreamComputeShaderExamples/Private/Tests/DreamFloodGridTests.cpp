@@ -1,6 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "DreamFloodGrid.h"
+#include "Cistern/DreamFloodGrid.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamFloodBudget, "DreamComputeShader.Cistern.FloorBudget",

@@ -89,9 +89,9 @@ void ADreamWeirHUD::DrawHUD()
     auto* PC=Cast<ADreamWeirController>(PlayerOwner);
     if (!Canvas || !PC) return;
     const bool Gust=PC->IsInputKeyDown(EKeys::SpaceBar) || PC->IsInputKeyDown(EKeys::Gamepad_RightShoulder);
-    DrawRect(FLinearColor(.025,.036,.045,.86),16,16,FMath::Min(558.f,Canvas->SizeX-32.f),73);
+    DrawRect(FLinearColor(0.025f,0.036f,0.045f,0.86f),16,16,FMath::Min(558.f,Canvas->SizeX-32.f),73);
     DrawText(FString::Printf(TEXT("Dye yard     |     Wind: %s"),Gust?TEXT("gust"):PC->bWindEnabled?TEXT("breeze"):TEXT("calm")),
-        FLinearColor(1,.85,.60),28,21,GEngine->GetMediumFont());
+        FLinearColor(1,0.85f,0.60f),28,21,GEngine->GetMediumFont());
     DrawText(TEXT("Click water or E: ripple     W: wind on/off     Hold Space: gust     R: reset"),FLinearColor::White,28,46);
-    DrawText(TEXT("1 courtyard     2 wash basin     3 cloth"),FLinearColor(.76,.89,.95),28,64);
+    DrawText(TEXT("1 courtyard     2 wash basin     3 cloth"),FLinearColor(0.76f,0.89f,0.95f),28,64);
 }

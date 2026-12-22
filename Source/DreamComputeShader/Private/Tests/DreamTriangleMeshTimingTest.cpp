@@ -1,7 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "DreamPipelineGPU.h"
-#include "DreamTriangleMeshBuffers.h"
+#include "Scene/DreamTriangleMeshBuffers.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/AutomationTest.h"
 #include "RenderGraphBuilder.h"
@@ -17,7 +17,7 @@ bool FDreamTriangleMeshTimings::RunTest(const FString&)
     FDreamPipelineGPU GPU;
     FString Error;
     const auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
-    if (!Plugin || !GPU.LoadFile(Plugin->GetBaseDir()/TEXT("Pipelines/ArchWorkshop.dcs"),Error))
+    if (!Plugin || !GPU.LoadFile(Plugin->GetBaseDir()/TEXT("DreamSource/Compute/ArchWorkshop.dcs"),Error))
     { AddError(Error); return false; }
     const auto& Out=GPU.GetPlan()->TriangleMeshOutputs[0];
     const int32 VertexLimit=GPU.GetPlan()->FindResource(Out.Positions)->Capacity;

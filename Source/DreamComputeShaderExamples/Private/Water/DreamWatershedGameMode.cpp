@@ -111,14 +111,14 @@ void ADreamWatershedHUD::DrawHUD()
     if (!Canvas || !S) return;
     const auto Bit=[S](FName Key){return S->Parameters.FindRef(Key)!=0?TEXT("on"):TEXT("off");};
     const float Width=FMath::Min(Canvas->SizeX-24.f,625.f);
-    DrawRect(FLinearColor(.018,.038,.041,.84),12,12,Width,(PC->bShowHelp?144:82)+(S->RiverMessage.IsEmpty()?0:18));
+    DrawRect(FLinearColor(0.018f,0.038f,0.041f,0.84f),12,12,Width,(PC->bShowHelp?144:82)+(S->RiverMessage.IsEmpty()?0:18));
     FString Title=FString::Printf(TEXT("Stonewater Reach    |    Sluice %s%s"),S->bGateOpen?TEXT("open"):TEXT("closed"),
         S->bRunSimulation?TEXT(""):TEXT("    Paused"));
     if (PC->bInspect) Title+=FString::Printf(TEXT("    Tile snapshot: %d / 384"),PC->TileSample.Num());
-    DrawText(Title,FLinearColor(.98,.87,.63),24,17,GEngine->GetMediumFont());
+    DrawText(Title,FLinearColor(0.98f,0.87f,0.63f),24,17,GEngine->GetMediumFont());
     DrawText(FString::Printf(TEXT("T headwater %s    Y tributary %s    D pump %s    L target %s (%.0f cm)"),
         Bit(TEXT("SourceA")),Bit(TEXT("SourceB")),Bit(TEXT("Drain")),Bit(TEXT("StageEnabled")),S->Parameters.FindRef(TEXT("TargetStage"))),
-        FLinearColor(.78,.94,.91),24,42);
+        FLinearColor(0.78f,0.94f,0.91f),24,42);
     DrawText(TEXT("G sluice    Click add water    1-4 cameras    Tab tile snapshot    H controls"),FLinearColor::White,24,64);
     if (PC->bShowHelp)
     {
@@ -126,5 +126,5 @@ void ADreamWatershedHUD::DrawHUD()
         DrawText(TEXT(", / . target level    P pause    R dry restart    B baked flow"),FLinearColor::White,24,104);
         DrawText(TEXT("K capture state    J restore    Wheel zoom"),FLinearColor::White,24,122);
     }
-    if (!S->RiverMessage.IsEmpty()) DrawText(S->RiverMessage,FLinearColor(1,.87,.6),24,PC->bShowHelp?140:85);
+    if (!S->RiverMessage.IsEmpty()) DrawText(S->RiverMessage,FLinearColor(1,0.87f,0.6f),24,PC->bShowHelp?140:85);
 }

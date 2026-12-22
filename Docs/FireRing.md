@@ -20,9 +20,9 @@
 
 ## 实现
 
-- [DreamFireRing.cpp](../Source/DreamComputeShaderExamples/Private/DreamFireRing.cpp) 每步上传四条 float4，分别包含圆环中心和开关、轴和时钟、线速度和风、角速度和固定时间步。位置与姿态在补步时插值，物体速度在变换至面片坐标系之前计算，单纯旋转镜头不会增加物体速度。
-- [FireRing.hlsl](../Pipelines/FireRing/FireRing.hlsl) 在面片上求圆环的有符号距离。主半径 27 cm，管半径 7.5 cm。表面速度为平移速度加角速度与相对位置的叉积。Cut 的 R 通道存储距离，GB 为速度在面片内的两个分量。调试显示和求解器采样同一张 Cut 纹理。
-- [FireRing.dcs](../Pipelines/FireRing/FireRing.dcs) 每个 60 Hz 固定步在 352×416 网格上依次执行切片、回溯平流、浮力与热源、散度、8 对压力迭代、速度投影，共 21 道计算。Gas 与 Cut 使用 RGBA16F，压力为 R32F。DcsLinearClamp 防止边界从对面卷入。固体内不保留热量和烟量，近壁速度移除进入固体的法向分量。该方法近似无穿透边界，快速运动和掠过面片时受离散网格与时间步限制。
+- [DreamFireRing.cpp](../Source/DreamComputeShaderExamples/Private/Fire/DreamFireRing.cpp) 每步上传四条 float4，分别包含圆环中心和开关、轴和时钟、线速度和风、角速度和固定时间步。位置与姿态在补步时插值，物体速度在变换至面片坐标系之前计算，单纯旋转镜头不会增加物体速度。
+- [FireRing.hlsl](../DreamSource/Compute/FireRing/FireRing.hlsl) 在面片上求圆环的有符号距离。主半径 27 cm，管半径 7.5 cm。表面速度为平移速度加角速度与相对位置的叉积。Cut 的 R 通道存储距离，GB 为速度在面片内的两个分量。调试显示和求解器采样同一张 Cut 纹理。
+- [FireRing.dcs](../DreamSource/Compute/FireRing/FireRing.dcs) 每个 60 Hz 固定步在 352×416 网格上依次执行切片、回溯平流、浮力与热源、散度、8 对压力迭代、速度投影，共 21 道计算。Gas 与 Cut 使用 RGBA16F，压力为 R32F。DcsLinearClamp 防止边界从对面卷入。固体内不保留热量和烟量，近壁速度移除进入固体的法向分量。该方法近似无穿透边界，快速运动和掠过面片时受离散网格与时间步限制。
 - 表面网格、地面和点光源属于三维场景。火焰与烟是二维模拟。当前做单向耦合，圆环会推动气体，气体不会推动圆环。地面采用桶底软遮蔽，圆环不向地面投射动态阴影。焦点位于世界原点的桶口，示例按单位缩放设计。
 
 ## 验证

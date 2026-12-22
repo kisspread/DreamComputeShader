@@ -1,10 +1,15 @@
 {
   "FileVersion": 3,
-  "Version": 2,
-  "VersionName": "0.2",
+  "Version": 300,
+  "VersionName": "0.3.0",
   "FriendlyName": "Dream Compute Shader",
   "Description": "Text-authored GPU compute pipelines, persistent scene outputs and editable terrain.",
-  "Category": "Editor",
+  "Category": "DreamPlugin",
+  "CreatedBy": "kisspread and contributors",
+  "CreatedByURL": "https://github.com/kisspread",
+  "DocsURL": "https://github.com/kisspread/DreamComputeShader/tree/main/Docs",
+  "SupportURL": "https://github.com/kisspread/DreamComputeShader/issues",
+  "SupportedTargetPlatforms": ["Win64"],
   "EnabledByDefault": false,
   "CanContainContent": true,
   "Plugins": [

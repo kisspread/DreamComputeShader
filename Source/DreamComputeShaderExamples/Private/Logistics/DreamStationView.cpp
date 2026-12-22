@@ -1,6 +1,6 @@
 #include "DreamStationView.h"
-#include "DreamCisternProps.h"
-#include "DreamCisternWater.h"
+#include "Cistern/DreamCisternProps.h"
+#include "Cistern/DreamCisternWater.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ProceduralMeshComponent.h"

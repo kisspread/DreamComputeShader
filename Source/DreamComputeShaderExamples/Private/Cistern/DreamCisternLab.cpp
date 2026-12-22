@@ -131,7 +131,7 @@ void ADreamCisternLab::ReloadWater()
     if(!Runtime || !Runtime->bReady) return;
     auto Plugin=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
     if(!Plugin) return;
-    const FString Path=Plugin->GetBaseDir()/TEXT("Pipelines/Cistern/Cistern.dcs");
+    const FString Path=Plugin->GetBaseDir()/TEXT("DreamSource/Compute/Cistern/Cistern.dcs");
     if (!Runtime->Pipeline.LoadFile(Path,PipelineError))
     {
         UE_LOG(LogTemp,Error,TEXT("CISTERN_COMPILE_FAILED %s"),*PipelineError);

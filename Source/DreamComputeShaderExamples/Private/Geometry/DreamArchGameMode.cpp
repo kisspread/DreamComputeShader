@@ -104,16 +104,16 @@ void ADreamArchHUD::DrawHUD()
     if (!Actor || !Canvas) return;
     const auto& Packet=Actor->LastPacket;
     const bool Survey=Packet.Channel==TEXT("SurveyResult") && Packet.Count==1 && Packet.Bytes.Num()==16;
-    DrawRect(FLinearColor(.022,.033,.039,.86), 14, 14, FMath::Min(560.f, Canvas->SizeX-28.f), Survey?98:76);
+    DrawRect(FLinearColor(0.022f,0.033f,0.039f,0.86f), 14, 14, FMath::Min(560.f, Canvas->SizeX-28.f), Survey?98:76);
     const FString Title = FString::Printf(TEXT("Arch workshop   |   %s   |   Radius %.0f cm"),
         ArchParam(*Actor, TEXT("Opening"), 1) ? TEXT("Open") : TEXT("Sealed"), ArchParam(*Actor, TEXT("Radius"), 130));
-    DrawText(Title, FLinearColor(1,.86,.65), 26, 20, GEngine->GetMediumFont());
+    DrawText(Title, FLinearColor(1,0.86f,0.65f), 26, 20, GEngine->GetMediumFont());
     DrawText(TEXT("O open / seal     +/- width     Left / Right move     B bend wall"), FLinearColor::White, 26, 47);
-    DrawText(TEXT("1 front     2 reveal     3 reverse     V measure geometry"), FLinearColor(.78,.90,.92), 26, 67);
+    DrawText(TEXT("1 front     2 reveal     3 reverse     V measure geometry"), FLinearColor(0.78f,0.90f,0.92f), 26, 67);
     if (Survey)
     {
         FVector4f Values; FMemory::Memcpy(&Values,Packet.Bytes.GetData(),sizeof(Values));
         DrawText(FString::Printf(TEXT("Last survey: %.0f triangles    %.1f m²    %.2f m³"),Values.Z,Values.X,Values.Y),
-            FLinearColor(.96,.83,.65),26,87);
+            FLinearColor(0.96f,0.83f,0.65f),26,87);
     }
 }

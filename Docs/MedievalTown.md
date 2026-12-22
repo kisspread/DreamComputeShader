@@ -36,8 +36,8 @@
 
 ## 查源码与复验
 
-- [场地解算、道路网络与结构](../Source/DreamComputeShaderExamples/Private/MedievalTownRules.cpp) · [鼠标笔划与缓冲区上传](../Source/DreamComputeShaderExamples/Private/DreamMedievalTown.cpp)
-- [管线和实例输出](../Pipelines/MedievalTown.dcs) · [几何展开的 HLSL](../Pipelines/MedievalTown.hlsl)
+- [场地解算、道路网络与结构](../Source/DreamComputeShaderExamples/Private/Town/MedievalTownRules.cpp) · [鼠标笔划与缓冲区上传](../Source/DreamComputeShaderExamples/Private/Town/DreamMedievalTown.cpp)
+- [管线和实例输出](../DreamSource/Compute/MedievalTown.dcs) · [几何展开的 HLSL](../DreamSource/Compute/MedievalTown.hlsl)
 - 在此关卡用编辑器自动化运行 `DreamComputeShader.Town` 可复验几何约束、编辑视口画笔和 Play 输入。用 Unreal Bridge 在独立 D3D12 编辑器执行 [VerifyMedievalTown.py](../Scripts/VerifyMedievalTown.py)，可对照玩法笔划、GPU 缓冲区和发布到 GPU Scene 的实际区间。
 
 在本机 UE 5.7.3 Development/D3D12 的预设布局中，CPU 产生 1001 条记录，预热后测量 9 次，完整场地与路网解算中位耗时约 1.73 毫秒。测量排除了缓冲区上传、GPU 处理和绘制。Play 内把两栋房改为每栋六扇窗时，窗实例发布区间为 [72, 88)，随后删除和撤销也通过了 GPU 读回检查。测量脚本只在验收时读回缓冲区。

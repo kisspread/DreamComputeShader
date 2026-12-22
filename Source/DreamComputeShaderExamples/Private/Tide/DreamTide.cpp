@@ -69,7 +69,7 @@ void ADreamTide::Setup()
 {
     Flow=MakeShared<FTideState>();
     const auto Plug=IPluginManager::Get().FindPlugin(TEXT("DreamComputeShader"));
-    const auto Path=Plug->GetBaseDir()/TEXT("Pipelines/Tide/Tide.dcs");
+    const auto Path=Plug->GetBaseDir()/TEXT("DreamSource/Compute/Tide/Tide.dcs");
     auto* M=LoadObject<UMaterialInterface>(nullptr,TEXT("/DreamComputeShader/Examples/PipelineLab/Tide/M_Tide.M_Tide"));
     if(!M){ LastError=TEXT("Missing M_Tide");return; }
     if(!Flow->GPU.LoadFile(Path,LastError)) return;

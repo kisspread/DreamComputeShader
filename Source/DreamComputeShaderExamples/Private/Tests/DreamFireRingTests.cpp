@@ -15,7 +15,7 @@ bool FDreamFireRingSliceTest::RunTest(const FString&)
 
     // Dispatch the shipped kernel. The second pass reads four actual RGBA16F texels
     // into a small persistent buffer so the test never needs a full texture readback.
-    const FString Filename = Plugin->GetBaseDir() / TEXT("Pipelines/FireRing/SliceProbe.dcs");
+    const FString Filename = Plugin->GetBaseDir() / TEXT("DreamSource/Compute/FireRing/SliceProbe.dcs");
     const FString Source = TEXT(R"DCS(pipeline RingProbe {
         input Pose:buffer<float4>(capacity=4);
         state Cut:texture2d<half4>(size=(352,416));

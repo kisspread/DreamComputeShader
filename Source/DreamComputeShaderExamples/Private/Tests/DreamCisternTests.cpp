@@ -1,6 +1,6 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
-#include "DreamCisternModel.h"
+#include "Cistern/DreamCisternModel.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamCisternTransfer,"DreamComputeShader.Cistern.FlowAndAccounting",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

@@ -1,0 +1,19 @@
+// A persistent stream of 65 values also exercises a partial thread group.
+pipeline Hello {
+    state Values : buffer<float>(capacity=65);
+    param Scale : float = 2;
+    hlslfun Fill {
+        threads=(32,1,1);
+        write Result : buffer<float>;
+        param Factor : float;
+        hlsl="""Result[Index] = Factor * float(Index);""";
+    }
+    on init {
+        pass WriteValues {
+            run=Fill;
+            over=elements(Values);
+            Result=Values;
+            Factor=Scale;
+        }
+    }
+}

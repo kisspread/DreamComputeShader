@@ -1,5 +1,5 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
-#include "DreamLogistics.h"
+#include "Logistics/DreamLogistics.h"
 #include "DreamPipelineGPU.h"
 #include "Misc/AutomationTest.h"
 

@@ -207,7 +207,7 @@ def main():
         x1=crowd.inspect_floats("Agents")[0]
         require(abs(x1-x0-0.075)<0.0001,"persistent_simulation",x1)
         require(crowd.inspect_integers("Live")[0]==256,"crowd_gpu_count")
-        library = _plugin_dir / "Pipelines"
+        library = _plugin_dir / "DreamSource/Compute"
         text = (library / "Crowd.dcs").read_text(encoding="utf-8").replace('file("SeedCrowd.hlsl")','file("' + os.path.relpath(library / "SeedCrowd.hlsl", crowd_edit.parent).replace(os.sep, "/") + '")')
         crowd_edit.write_text(text[:text.rfind("}")] + "output PreviewCopy=instances(PreviewMesh,Instances,Live);\n}",encoding="utf-8")
         crowd.set_editor_property("pipeline_file",str(crowd_edit))
