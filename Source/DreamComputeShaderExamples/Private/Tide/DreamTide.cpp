@@ -106,8 +106,13 @@ static void ListenToTide(ADreamTide& Tank, FTideState& S, FDreamPipelineInvocati
         Frame.Motion=FMath::Sqrt(Values[0]*Units);
         Frame.Impact=FMath::Sqrt(Values[1]*Units);
         Frame.Aeration=Values[2]*Units;
-        FMemory::Memcpy(&Frame.Churn,Values+6,sizeof(float));
-        Frame.Stern=FVector2f(Values[7]&65535u,Values[7]>>16)/65535.f;
+        if(Current->Previous==2)
+            Frame.Walls=FVector2f(Values[6]*Units,Values[7]*Units);
+        else if(Current->Previous==4)
+        {
+            FMemory::Memcpy(&Frame.Churn,Values+6,sizeof(float));
+            Frame.Stern=FVector2f(Values[7]&65535u,Values[7]>>16)/65535.f;
+        }
         if(Values[3]>0)
             Frame.Centre=FVector2f(float(Values[4])/Values[3],float(Values[5])/Values[3]);
         const float Hz=72.f/float(Step-Current->LastPacket);
@@ -303,6 +308,11 @@ void ADreamTideCamera::BeginPlay()
     bCheck=FParse::Param(Args,TEXT("TideCheck"));
     bVideo=FParse::Param(Args,TEXT("TideFilm"));
     bTour=bCheck || bVideo || FParse::Param(Args,TEXT("TideTour"));
+    if(FParse::Param(Args,TEXT("TideSlosh")))
+    {
+        Tank->RunCase(2);
+        bTour=false;
+    }
     bHud=!bVideo && !FParse::Param(Args,TEXT("TideClean"));
     if(bCheck || bVideo)
     {
@@ -390,7 +400,7 @@ void ADreamTideCamera::Tick(float Dt)
             FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/Name),false,false,false);
             if(Key) UE_LOG(LogTemp,Display,TEXT("TIDE_SHOT %d case=%d t=%.2f"),Frame,Tank->Scenario,Tank->Time);
         }
-        if(++Frame>=780) FPlatformMisc::RequestExit(false);
+        if(++Frame>=(bVideo && !bTour ? 360 : 780)) FPlatformMisc::RequestExit(false);
     }
 }
 void ADreamTideHUD::DrawHUD()

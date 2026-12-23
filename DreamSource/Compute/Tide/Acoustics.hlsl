@@ -42,6 +42,7 @@ void Listener(uint id : SV_DispatchThreadID)
 
 groupshared float4 Power[128];
 groupshared float2 Moment[128];
+groupshared float2 Walls[128];
 
 [numthreads(128,1,1)]
 void Measure(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
@@ -55,6 +56,18 @@ void Measure(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float weight=.12*speed*speed+strike+spray;
     Power[lane]=float4(speed*speed,strike,spray,weight);
     Moment[lane]=weight*p.xy/float2(80,40);
+    // In the rocking tank, use the two unused boat lanes for the two ends.
+    // Incoming momentum followed by the up-rush at a rigid boundary. Ignore
+    // the outgoing backwash so a single breaker does not strike twice.
+    bool rocking=InputData[0].x==2;
+    if(rocking)
+    {
+        float2 distanceToEnd=float2(p.x,80.-p.x);
+        float2 incoming=saturate((float2(-v.x,v.x)-3.)/32.);
+        float lift=saturate((v.z-3.)/28.);
+        float2 endWeight=saturate(1.-distanceToEnd/6.);
+        Walls[lane]=endWeight*(incoming*incoming+.8*lift*lift+strike);
+    }
     GroupMemoryBarrierWithGroupSync();
     [unroll] for(uint jump=64;jump>0;jump>>=1)
     {
@@ -62,6 +75,7 @@ void Measure(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         {
             Power[lane]+=Power[lane+jump];
             Moment[lane]+=Moment[lane+jump];
+            if(rocking) Walls[lane]+=Walls[lane+jump];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -76,5 +90,11 @@ void Measure(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         InterlockedAdd(Packet[0].w,a.w);
         InterlockedAdd(Packet[1].x,b.x);
         InterlockedAdd(Packet[1].y,b.y);
+        if(rocking)
+        {
+            uint2 ends=uint2(round(Walls[0]*4096.));
+            InterlockedAdd(Packet[1].z,ends.x);
+            InterlockedAdd(Packet[1].w,ends.y);
+        }
     }
 }

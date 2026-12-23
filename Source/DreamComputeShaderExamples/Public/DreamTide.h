@@ -21,6 +21,8 @@ struct FTideAcoustics
     FVector2f Stern=FVector2f(.5f,.5f);
     FVector2f Centre=FVector2f(.5f,.5f);
     uint32 Step=0;
+    // Rocking tank only. Incoming and upward motion in the two end zones.
+    FVector2f Walls=FVector2f::ZeroVector;
 };
 DECLARE_MULTICAST_DELEGATE_OneParam(FTideSoundEvent, const FTideAcoustics&);
 
