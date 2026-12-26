@@ -24,5 +24,5 @@ Workflows are under [.skill](.skill/). Choose create, verify, diagnose or optimi
 ## 本机共享安装约定
 
 - DCS 与 Compushady 的开发仓库分别位于本机源码引擎的 `Engine/Plugins/Marketplace/DreamComputeShader` 与 `Engine/Plugins/Marketplace/Compushady`。修改和提交在对应仓库进行，宿主按名称启用。不要在项目 Plugins 目录复制、精简、联接或用子模块重装同名插件。
-- 新实验沿用 ZerolUe 共享关卡工作流。构建或安装前运行 `Scripts/CheckSharedPlugins.ps1`，可用 -ProjectRoot 传入本机宿主。构建后加 -CheckBuild 和 -EditorLog 核对实际 DLL。引擎插件变更后运行 `ZerolUe/scripts/Start-ZerolEditor.ps1 -RefreshEngine -BuildOnly`，再核验相关宿主。保留 UBT 生成的 BuildId。
+- DreamWorkshop 和本机 DCS 演示用 `X:/MyUnreal/DreamComputeShader/DreamGroundDemo.uproject` 作为入口，不占用共享工程。构建或安装前运行 `Scripts/CheckSharedPlugins.ps1`，可用 -ProjectRoot 传入本机宿主。构建后加 -CheckBuild 和 -EditorLog 核对实际 DLL。引擎插件变更后用宿主的 `Scripts/EnsureDemoEditor.ps1 -Build` 重建 DreamGroundDemoEditor。保留 UBT 生成的 BuildId。
 - 发布工具生成的 BuildPlugin、Cook 和 Stage 副本仅用于验证。不要在生成物中开发。录像优先流式编码。先核对成片、必要证据和复现脚本，再清理本次生成的原始帧、测试构建、缓存和重复日志。记录清理范围和磁盘增量，跳过目录联接，保护源文件、存档、自动保存和回退材料。

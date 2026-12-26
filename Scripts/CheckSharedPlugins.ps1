@@ -60,7 +60,11 @@ foreach($name in $names){
     $plugin=Get-Item -LiteralPath "$dir\$name.uplugin"
     $descriptor=Get-Content -LiteralPath $plugin.FullName -Raw|ConvertFrom-Json
     $defaultOn=$name -in $AdditionalPlugins -and $name -in $DefaultEnabledExtras -and $name -notin 'DreamComputeShader','Compushady'
-    if($plugin.LinkType -or $plugin.Directory.LinkType -or $descriptor.EnabledByDefault -ne $defaultOn){$problems.Add("Check location and default enablement of $name")}
+    # FPlugin::IsEnabledByDefault resolves an omitted flag to false for engine plugins.
+    # Keep the explicit declaration requirement for the two base installation checks.
+    $enabled = $descriptor.EnabledByDefault
+    if ($null -eq $enabled -and $name -in $AdditionalPlugins -and $name -notin 'DreamComputeShader','Compushady') { $enabled = $false }
+    if($plugin.LinkType -or $plugin.Directory.LinkType -or $enabled -ne $defaultOn){$problems.Add("Check location and default enablement of $name")}
     if($name -eq 'DreamComputeShader'){
         foreach($module in 'DreamComputeShader','DreamComputeShaderEditor','DreamComputeShaderExamples'){
             if($module -notin $descriptor.Modules.Name){$problems.Add("Missing $module in $name")}
