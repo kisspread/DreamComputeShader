@@ -25,4 +25,8 @@ The companion [Waterworks](../integration/index.md) level depends on other proje
 
 ## Authoring and testing
 
+With a sibling DreamWorkshop SDK present at editor build time, enabling DreamWorkshop adds the Ground brush (`DCS.Ground`) and Town brush (`DCS.Town`) to its tool library. Pick an editable actor in the panel, or create one at the viewport focus. In Workshop, choose the town stroke type from the panel so keys **1–8** always address the hotbar. In the Blender key preset, **S** followed by a scale factor adjusts the Ground brush radius. **Enter** applies the new radius and **Esc** cancels it.
+
+For both ground and town, releasing the mouse commits a stroke. Pressing **Esc** during a stroke discards that draft, including any live GPU terrain preview. The original standalone modes work without DreamWorkshop.
+
 [Builders](../../Scripts/Build/) regenerate example assets. Several builders replace generated packages. Use them only in a clean, dedicated editor. [Scene verifiers](../../Tools/Tests/Scenes/) can enter PIE, change the current level and close the process. Standard users can open the bundled maps directly. For the CMD launchers set DCS_DEMO_ROOT to the directory holding DreamGroundDemo.uproject, or configure the checkout with `git config --local dcs.demoRoot <host-directory>`.

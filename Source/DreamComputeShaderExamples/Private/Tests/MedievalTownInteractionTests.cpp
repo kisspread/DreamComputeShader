@@ -17,6 +17,9 @@
 #include "Slate/SceneViewport.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Widgets/SViewport.h"
+#if WITH_DREAM_WORKSHOP
+#include "DreamWorkshopLegacyAdapter.h"
+#endif
 
 namespace
 {
@@ -37,6 +40,51 @@ ADreamMedievalTown* GetTown(UWorld* World)
     return nullptr;
 }
 }
+
+#if WITH_DREAM_WORKSHOP
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTownWorkshopBrushFlow, "DreamWorkshop.Providers.Town",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FTownWorkshopBrushFlow::RunTest(const FString&)
+{
+    UWorld* World = GEditor && !GEditor->PlayWorld ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!TestNotNull(TEXT("Editor world"), World)) return false;
+    FActorSpawnParameters Spawn;
+    Spawn.ObjectFlags = RF_Transient | RF_Transactional;
+    auto* Town = World->SpawnActor<ADreamMedievalTown>(FVector(0, 0, 130000), FRotator::ZeroRotator, Spawn);
+    if (!TestNotNull(TEXT("Temporary town"), Town)) return false;
+    ON_SCOPE_EXIT { Town->Destroy(); };
+    Town->ChooseBrush(ETownBrush::Road);
+    const int32 Start = Town->Strokes.Num();
+    const FName Tool(TEXT("DCS.Town"));
+    DreamWorkshop::FBrushTestView View;
+    if (!TestTrue(TEXT("Perspective viewport"), View.AimAt(Town, Town->GroundWorld({-1400,2400}), 1850.))) return false;
+    auto Session = View.Find(Tool);
+    if (!TestTrue(TEXT("Town provider registered"), Session.IsValid())) return false;
+    Session->Activate(Tool, *World, nullptr);
+    ON_SCOPE_EXIT { Session->Deactivate(); };
+    TestTrue(TEXT("Town panel exposes row settings"), View.ShowsField(Session->MakeParameters(), TEXT("NewWindows")));
+    View.Move(*Session, .36);
+    TestFalse(TEXT("Number keys remain available to Workshop"), View.Key(*Session, EKeys::Two));
+    TestTrue(TEXT("Brush unchanged"), Town->Brush == ETownBrush::Road);
+    TestTrue(TEXT("Start town stroke"), View.Key(*Session, EKeys::LeftMouseButton));
+    View.Move(*Session, .65);
+    TestTrue(TEXT("Editor stroke preview"), Session->HasDraft() && Town->IsDrawing());
+    TestTrue(TEXT("Discard with Escape"), View.Key(*Session, EKeys::Escape));
+    TestFalse(TEXT("Esc clears draft"), Town->IsDrawing() || Session->HasDraft());
+    TestEqual(TEXT("Esc kept original data"), Town->Strokes.Num(), Start);
+    Town->ChooseBrush(ETownBrush::Wall);
+    View.Move(*Session, .36);
+    View.Key(*Session, EKeys::LeftMouseButton);
+    View.Move(*Session, .65);
+    View.Key(*Session, EKeys::LeftMouseButton, IE_Released);
+    if (!TestEqual(TEXT("Release adds exactly one stroke"), Town->Strokes.Num(), Start + 1)) return false;
+    TestTrue(TEXT("Applied wall stroke"), Town->Strokes.Last().Brush == ETownBrush::Wall);
+    TestTrue(TEXT("One undo"), GEditor->UndoTransaction());
+    TestEqual(TEXT("Undo restores initial town"), Town->Strokes.Num(), Start);
+    TestFalse(TEXT("Standalone town mode stayed inactive"), GLevelEditorModeTools().IsModeActive(TEXT("EM_DreamTown")));
+    return true;
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTownEditorBrushFlow, "DreamComputeShader.Town.ViewportBrush",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)

@@ -59,6 +59,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="Dream Ground") bool BeginStroke();
     UFUNCTION(BlueprintCallable, Category="Dream Ground") void ApplyDab(FVector WorldPosition);
     UFUNCTION(BlueprintCallable, Category="Dream Ground") void EndStroke();
+    /** A viewport draft stays out of the saved level and transaction buffer until EndStroke. */
+    bool BeginPreviewStroke();
+    /** Discard pending dabs and restore the last committed heights, including outstanding GPU readbacks. */
+    void CancelStroke();
     UFUNCTION(BlueprintPure, Category="Dream Ground") bool IsBusy() const;
     UFUNCTION(BlueprintPure, Category="Dream Ground") float GetHeightAt(int32 X, int32 Y) const;
     UFUNCTION(BlueprintPure, Category="Dream Ground") float GetRoadAt(int32 X, int32 Y) const;
@@ -101,6 +105,7 @@ private:
     bool bHaveProgram = false;
     bool bStrokeOpen = false;
     bool bHasDabs = false;
+    bool bPreviewStroke = false;
 
     void EnsureGround();
     void BuildGrid();

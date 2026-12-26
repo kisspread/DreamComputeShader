@@ -27,6 +27,10 @@
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "Widgets/Text/STextBlock.h"
+#if WITH_DREAM_WORKSHOP
+#include "DreamWorkshopLegacyAdapter.h"
+#include "Widgets/Layout/SScrollBox.h"
+#endif
 
 DEFINE_LOG_CATEGORY(LogDreamComputeMCP);
 
@@ -126,8 +130,104 @@ namespace
     };
 }
 
+#if WITH_DREAM_WORKSHOP
+namespace DreamGroundWorkshop
+{
+const FName Id(TEXT("DCS.Ground"));
+
+class FSession final : public DreamWorkshop::TActorSession<FDreamGroundEdMode, ADreamGround>
+{
+    float OriginalRadius = 0.f;
+    float NewRadius = 0.f;
+public:
+    bool BeginTransform(FKey Operation) override
+    {
+        const ADreamGround* Ground = GetTarget();
+        if (!Ground || Operation != EKeys::S || HasDraft() || Ground->IsBusy()) return false;
+        OriginalRadius = NewRadius = Ground->BrushRadius;
+        return true;
+    }
+    bool UpdateTransform(FKey Axis, double Value) override
+    {
+        const double Radius = OriginalRadius * Value;
+        if (Axis.IsValid() || !GetTarget() || !FMath::IsFinite(Radius) || Radius < 1. || Radius > 1.e7) return false;
+        NewRadius = static_cast<float>(Radius);
+        Brush.SetPreviewRadius(NewRadius);
+        return true;
+    }
+    void EndTransform(bool bCommit) override
+    {
+        Brush.SetPreviewRadius(0.f);
+        if (bCommit && !FMath::IsNearlyEqual(NewRadius, OriginalRadius))
+            CommitProperty(GET_MEMBER_NAME_CHECKED(ADreamGround, BrushRadius), LOCTEXT("GroundRadius", "调整地形笔刷半径"),
+                           [this](ADreamGround& Ground) { Ground.BrushRadius = NewRadius; });
+        OriginalRadius = NewRadius = 0.f;
+    }
+    TSharedPtr<SWidget> MakeParameters() override
+    {
+        return SNew(SScrollBox) + SScrollBox::Slot()[SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                MakeScalarPanel({
+                    {GET_MEMBER_NAME_CHECKED(ADreamGround, BrushMode), LOCTEXT("Mode", "笔刷操作")},
+                    {GET_MEMBER_NAME_CHECKED(ADreamGround, BrushRadius), LOCTEXT("Radius", "笔刷半径")},
+                    {GET_MEMBER_NAME_CHECKED(ADreamGround, BrushStrength), LOCTEXT("Strength", "绘制强度")},
+                    {GET_MEMBER_NAME_CHECKED(ADreamGround, BrushFile), LOCTEXT("BrushSource", "笔刷文件")}},
+                    LOCTEXT("NewGround", "新建高度场"),
+                    LOCTEXT("GroundHelp", "地形笔刷作用于 Dream Ground。选择已有地面，或在视图焦点新建一块 64 × 64 米的高度场。"))
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0, 8)
+            [
+                SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(5, 4))
+                + SWrapBox::Slot()[TargetAction(LOCTEXT("WorkshopReload", "重载笔刷"), [](ADreamGround& Ground) {
+                    if (Ground.ReloadBrush()) Notify(LOCTEXT("WorkshopReloaded", "已加载笔刷。"));
+                    else Notify(FText::FromString(Ground.LastBrushError));
+                })]
+                + SWrapBox::Slot()[TargetAction(LOCTEXT("WorkshopBake", "烘焙静态网格…"),
+                    [](ADreamGround& Ground) { SelectBakeDestination(&Ground); },
+                    [](const ADreamGround& Ground) { return !Ground.IsBusy(); })]
+            ]];
+    }
+    FText Hint() const override
+    {
+        return LOCTEXT("WorkshopGroundHint", "左键拖动绘制 · 松开提交 · Esc 取消当前笔画");
+    }
+    FText Status() const override
+    {
+        const ADreamGround* Ground = GetTarget();
+        if (!Ground) return LOCTEXT("WorkshopGroundMissing", "请选择或新建 Dream Ground 高度场。");
+        if (!Ground->LastBrushError.IsEmpty()) return FText::FromString(Ground->LastBrushError);
+        if (Ground->IsBusy() && !HasDraft()) return LOCTEXT("WorkshopGroundPending", "正在同步地形…");
+        return FText::GetEmpty();
+    }
+};
+
+class FProvider final : public IDreamWorkshopProvider
+{
+public:
+    void GetTools(TArray<FDreamWorkshopTool>& Out) const override
+    {
+        auto& Tool = Out.AddDefaulted_GetRef();
+        Tool.Id = Tool.Family = Id;
+        Tool.Category = TEXT("Terrain");
+        Tool.Label = LOCTEXT("WorkshopGround", "地形笔刷");
+        Tool.Description = LOCTEXT("WorkshopGroundTip", "在 GPU 高度场上抬高、降低、抹平地面或刷出道路。");
+        Tool.Keywords = TEXT("地表 地形雕刻 高度场 平整 画路 Dream Ground DCS GPU brush flatten lower raise");
+    }
+    TSharedPtr<IDreamWorkshopSession> CreateSession(FName Family) override
+    {
+        if (Family == Id) return MakeShared<FSession>();
+        return nullptr;
+    }
+};
+}
+#endif
+
 class FDreamComputeShaderEditorModule final : public IModuleInterface
 {
+#if WITH_DREAM_WORKSHOP
+    DreamGroundWorkshop::FProvider Workshop;
+#endif
 public:
     virtual void StartupModule() override
     {
@@ -142,10 +242,16 @@ public:
         auto& Properties = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
         Properties.RegisterCustomClassLayout(ADreamGround::StaticClass()->GetFName(),
             FOnGetDetailCustomizationInstance::CreateLambda([] { return MakeShared<FDreamGroundDetails>(); }));
+#if WITH_DREAM_WORKSHOP
+        if (GIsEditor && !IsRunningGame() && !IsRunningCommandlet()) Workshop.Register();
+#endif
     }
 
     virtual void ShutdownModule() override
     {
+#if WITH_DREAM_WORKSHOP
+        if (GIsEditor && !IsRunningGame() && !IsRunningCommandlet()) Workshop.Unregister();
+#endif
         if (GIsEditor && !IsRunningCommandlet() && !IsRunningGame()) UE::DreamCompute::Editor::Inspector::Unregister();
         UE::DreamCompute::Editor::MCP::ShutdownDreamComputeMCP();
         if (auto* Properties = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))

@@ -5,6 +5,7 @@
 #include "DreamPipelineActor.h"
 #include "DreamGroundEdMode.h"
 #include "Editor.h"
+#include "Editor/Transactor.h"
 #include "EditorModeManager.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Selection.h"
@@ -20,6 +21,10 @@
 #include "Slate/SceneViewport.h"
 #include "Widgets/SViewport.h"
 #include "UnrealClient.h"
+#if WITH_DREAM_WORKSHOP
+#include "DreamWorkshopLegacyAdapter.h"
+#include "Widgets/Input/SSearchBox.h"
+#endif
 
 namespace
 {
@@ -70,6 +75,243 @@ namespace
         double Started;
     };
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamGroundRollbackTest, "DreamWorkshop.Providers.GroundRollback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+bool FDreamGroundRollbackTest::RunTest(const FString&)
+{
+    UWorld* World = GEditor && !GEditor->PlayWorld ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!TestNotNull(TEXT("Editor world"), World)) return false;
+    const FTransform Transform(FVector(0, 0, 500000));
+    FActorSpawnParameters Spawn;
+    Spawn.ObjectFlags = RF_Transient | RF_Transactional;
+    Spawn.bDeferConstruction = true;
+    auto* Ground = World->SpawnActor<ADreamGround>(ADreamGround::StaticClass(), Transform, Spawn);
+    if (!TestNotNull(TEXT("Temporary ground"), Ground)) return false;
+    ON_SCOPE_EXIT { Ground->CancelStroke(); Ground->Destroy(); };
+    Ground->GridSize = 33;
+    Ground->CellSize = 25.f;
+    Ground->BrushRadius = 50.f;
+    Ground->BrushMode = EDreamBrushMode::Raise;
+    Ground->BrushStrength = 11.f;
+    Ground->FinishSpawning(Transform);
+    const FVector Center = Ground->GetActorLocation();
+    if (!TestNotNull(TEXT("Editor undo buffer"), GEditor->Trans.Get())) return false;
+    const auto NumApplied = [] { return GEditor->Trans->GetQueueLength() - GEditor->Trans->GetUndoCount(); };
+    const int32 Before = NumApplied();
+
+    if (!TestTrue(TEXT("Begin first stroke"), Ground->BeginPreviewStroke())) return false;
+    Ground->ApplyDab(Center);
+    Ground->EndStroke();
+    TestTrue(TEXT("First stroke queued for readback"), Ground->IsBusy());
+    Ground->BrushStrength = 23.f;
+    if (!TestTrue(TEXT("Begin next stroke immediately"), Ground->BeginPreviewStroke())) return false;
+    Ground->ApplyDab(Center);
+    Ground->Tick(0.f); // Dispatch one dab, then leave another one queued on the CPU.
+    Ground->ApplyDab(Center);
+    Ground->CancelStroke();
+    TestFalse(TEXT("Previous readback completed and open stroke discarded"), Ground->IsBusy());
+    if (!TestEqual(TEXT("Only released stroke entered the transaction buffer"), NumApplied(), Before + 1)) return false;
+    TestEqual(TEXT("Cancel preserved first stroke"), Ground->GetHeightAt(16, 16), 11.f);
+
+    // A fresh, overlapping readback verifies GPU contents as well as the CPU array.
+    Ground->BrushMode = EDreamBrushMode::PaintRoad;
+    Ground->BrushStrength = 1.f;
+    if (!TestTrue(TEXT("Begin verification stroke"), Ground->BeginPreviewStroke())) return false;
+    Ground->ApplyDab(Center);
+    Ground->EndStroke();
+    Ground->BrushMode = EDreamBrushMode::Flatten; // Begin waits for all earlier readbacks.
+    if (!TestTrue(TEXT("Fence readback"), Ground->BeginPreviewStroke())) return false;
+    Ground->CancelStroke();
+    TestEqual(TEXT("GPU contains no cancelled height changes"), Ground->GetHeightAt(16, 16), 11.f);
+    TestEqual(TEXT("New stroke successfully committed"), Ground->GetRoadAt(16, 16), 1.f);
+    if (!TestEqual(TEXT("Only two released strokes are undoable"), NumApplied(), Before + 2)) return false;
+    if (!TestTrue(TEXT("Undo new stroke"), GEditor->UndoTransaction())) return false;
+    TestEqual(TEXT("Undo restores previous road mask"), Ground->GetRoadAt(16, 16), 0.f);
+    TestEqual(TEXT("Undo keeps first stroke"), Ground->GetHeightAt(16, 16), 11.f);
+    if (!TestTrue(TEXT("Undo reaches first stroke without a phantom entry for Esc"), GEditor->UndoTransaction())) return false;
+    TestEqual(TEXT("Original height restored"), Ground->GetHeightAt(16, 16), 0.f);
+    TestTrue(TEXT("Redo first stroke"), GEditor->RedoTransaction());
+    TestEqual(TEXT("Redo preserved first stroke"), Ground->GetHeightAt(16, 16), 11.f);
+#if WITH_DREAM_WORKSHOP
+    const FName Tool(TEXT("DCS.Ground"));
+    DreamWorkshop::FBrushTestView View;
+    if (!TestTrue(TEXT("Perspective viewport"), View.AimAt(Ground, Center, 800.))) return false;
+    auto Session = View.Find(Tool);
+    if (!TestTrue(TEXT("Ground provider registered"), Session.IsValid())) return false;
+    Session->Activate(Tool, *World, nullptr);
+    ON_SCOPE_EXIT { Session->Deactivate(); };
+    TestTrue(TEXT("Ground panel exposes brush radius"), View.ShowsField(Session->MakeParameters(), TEXT("BrushRadius")));
+    View.Move(*Session, .48);
+    TestTrue(TEXT("Begin radius adjustment"), Session->BeginTransform(EKeys::S));
+    TestTrue(TEXT("Set brush scale"), Session->UpdateTransform(EKeys::Invalid, 1.5));
+    TestEqual(TEXT("Preview leaves original radius"), Ground->BrushRadius, 50.f);
+    Session->EndTransform(false);
+    TestEqual(TEXT("Esc kept original radius"), Ground->BrushRadius, 50.f);
+    TestTrue(TEXT("Begin radius adjustment again"), Session->BeginTransform(EKeys::S));
+    Session->UpdateTransform(EKeys::Invalid, 1.5);
+    Session->EndTransform(true);
+    if (!TestEqual(TEXT("Confirm sets radius"), Ground->BrushRadius, 75.f)) return false;
+    TestTrue(TEXT("Undo radius adjustment"), GEditor->UndoTransaction());
+    Session->PostUndo();
+    TestEqual(TEXT("Undo returns to original radius"), Ground->BrushRadius, 50.f);
+    TestTrue(TEXT("Brush handles press"), View.Key(*Session, EKeys::LeftMouseButton));
+    TestTrue(TEXT("Draft opened"), Session->HasDraft());
+    View.Move(*Session, .55);
+    TestTrue(TEXT("Esc consumed"), View.Key(*Session, EKeys::Escape));
+    TestFalse(TEXT("Capture released"), Session->HasDraft());
+    TestFalse(TEXT("Cancelled stroke does not wait for readback"), Ground->IsBusy());
+    TestEqual(TEXT("Esc keeps active tool"), Session->CurrentId(), Tool);
+    TestFalse(TEXT("Standalone ground mode was not activated"), GLevelEditorModeTools().IsModeActive(FDreamGroundEdMode::ModeId));
+#endif
+    return true;
+}
+
+#if WITH_DREAM_WORKSHOP
+namespace DreamGroundWorkshopTest
+{
+const FName ModeId(TEXT("EM_DreamWorkshop"));
+
+TSharedPtr<SWidget> Find(const TSharedRef<SWidget>& Root, FName Tag)
+{
+    if (!Root->GetVisibility().IsVisible()) return nullptr;
+    if (Root->GetTag() == Tag) return Root;
+    if (auto* Children = Root->GetChildren())
+        for (int32 I = 0; I < Children->Num(); ++I)
+            if (auto Child = Find(Children->GetChildAt(I), Tag)) return Child;
+    return nullptr;
+}
+
+void SendKey(FKey Key)
+{
+    const FKeyEvent Input(Key, FModifierKeysState(), 0u, false, 0, 0);
+    FSlateApplication::Get().ProcessKeyDownEvent(Input);
+    FSlateApplication::Get().ProcessKeyUpEvent(Input);
+}
+
+class FExercise final : public IAutomationLatentCommand
+{
+    FAutomationTestBase& Test;
+    const double Deadline = FPlatformTime::Seconds() + 40.;
+    TWeakObjectPtr<ADreamGround> Temporary;
+    TUniquePtr<DreamWorkshop::FBrushTestView> Camera;
+    bool bPicked = false;
+
+    void Pick()
+    {
+        const FTransform Transform(FVector(25000., 0., 470000.));
+        FActorSpawnParameters Spawn;
+        Spawn.ObjectFlags = RF_Transient | RF_Transactional;
+        Spawn.bDeferConstruction = true;
+        auto* Ground = GEditor->GetEditorWorldContext().World()->SpawnActor<ADreamGround>(
+            ADreamGround::StaticClass(), Transform, Spawn);
+        if (!Test.TestNotNull(TEXT("Temporary ground for mode routing"), Ground)) return;
+        Temporary = Ground;
+        Ground->GridSize = 33;
+        Ground->BrushRadius = 70.f;
+        Ground->CellSize = 25.f;
+        Ground->BrushMode = EDreamBrushMode::PaintRoad;
+        Ground->FinishSpawning(Transform);
+        Camera = MakeUnique<DreamWorkshop::FBrushTestView>();
+        auto& View = *Camera;
+        if (!Test.TestTrue(TEXT("Perspective viewport"), View.AimAt(Ground, Ground->GetActorLocation(), 800.))) return;
+        const auto Screen = View.Client->GetEditorViewportWidget().ToSharedRef();
+        const auto Widget = View.View->GetViewportWidget().Pin();
+        FSlateApplication::Get().SetKeyboardFocus(Widget);
+        SendKey(EKeys::F3);
+        auto Search = Find(Screen, TEXT("DreamWorkshop.Search"));
+        if (!Test.TestTrue(TEXT("F3 opens Workshop search"), Search && Search->GetType() == TEXT("SSearchBox"))) return;
+        StaticCastSharedPtr<SSearchBox>(Search)->SetText(FText::FromString(TEXT("DCS.Ground")));
+        auto Tool = Find(Screen, TEXT("DreamWorkshop.Tool.DCS.Ground"));
+        if (!Test.TestTrue(TEXT("Ground card"), Tool && Tool->GetType() == TEXT("SButton"))) return;
+        StaticCastSharedPtr<SButton>(Tool)->SimulateClick();
+        bPicked = true;
+    }
+    void Paint()
+    {
+        auto& Modes = GLevelEditorModeTools();
+        auto* Ground = Temporary.Get();
+        if (!Test.TestNotNull(TEXT("Temporary terrain preserved"), Ground)) return;
+        auto& View = *Camera;
+        const auto Screen = View.Client->GetEditorViewportWidget().ToSharedRef();
+        Test.TestTrue(TEXT("Workshop inspector is open"), Find(Screen, TEXT("DreamWorkshop.Inspector")).IsValid());
+        Test.TestTrue(TEXT("Chosen tool exposes target selector"), Find(Screen, TEXT("DreamWorkshop.CreateTarget")).IsValid());
+        Test.TestTrue(TEXT("Target panel exposed from Workshop"), View.ShowsField(Screen, TEXT("BrushRadius")));
+        FSlateApplication::Get().SetKeyboardFocus(View.View->GetViewportWidget().Pin());
+        const auto Applied = [] { return GEditor->Trans->GetQueueLength() - GEditor->Trans->GetUndoCount(); };
+        const int32 Before = Applied();
+        const auto Drag = [&] {
+            View.MovePointer(.42);
+            Modes.MouseMove(View.Client, View.View.Get(), View.View->GetMouseX(), View.View->GetMouseY());
+            Test.TestTrue(TEXT("Mode handles left press"),
+                Modes.InputKey(View.Client, View.View.Get(), EKeys::LeftMouseButton, IE_Pressed));
+            View.MovePointer(.58);
+            Modes.CapturedMouseMove(View.Client, View.View.Get(), View.View->GetMouseX(), View.View->GetMouseY());
+            return Test.TestTrue(TEXT("Active through editor mode manager"), Ground->IsBusy() &&
+                Modes.IsModeActive(ModeId) && !Modes.IsModeActive(FDreamGroundEdMode::ModeId));
+        };
+        if (!Drag()) return;
+        SendKey(EKeys::Escape);
+        if (!Test.TestTrue(TEXT("Esc cancels live draft without exiting Workshop"),
+            !Ground->IsBusy() && Modes.IsModeActive(ModeId) && Before == Applied())) return;
+        Modes.InputKey(View.Client, View.View.Get(), EKeys::LeftMouseButton, IE_Released);
+        if (!Drag()) return;
+        Modes.InputKey(View.Client, View.View.Get(), EKeys::LeftMouseButton, IE_Released);
+        if (!Test.TestEqual(TEXT("One release, one transaction"), Applied(), Before + 1)) return;
+        Test.TestTrue(TEXT("Instant undo fences pending GPU work"), GEditor->UndoTransaction());
+        Test.TestTrue(TEXT("Undo recovered unpainted center"), !Ground->IsBusy() && Ground->GetRoadAt(16, 16) == 0.f);
+        Test.TestTrue(TEXT("Redo restores interpolated road"), GEditor->RedoTransaction() && Ground->GetRoadAt(16, 16) > .1f);
+        Test.TestTrue(TEXT("Undo and redo keep Workshop active"), Modes.IsModeActive(ModeId));
+    }
+
+public:
+    explicit FExercise(FAutomationTestBase& InTest) : Test(InTest) {}
+    bool Update() override
+    {
+        if (FPlatformTime::Seconds() < Deadline)
+        {
+            bool bReady = false;
+            for (auto* C : GEditor->GetLevelViewportClients())
+                if (C && C->Viewport == GEditor->GetActiveViewport() && C->GetEditorViewportWidget())
+                    bReady = Find(C->GetEditorViewportWidget().ToSharedRef(), TEXT("DreamWorkshop.Slot.1")).IsValid();
+            if (!bReady) return false;
+            if (!bPicked)
+            {
+                Pick();
+                // Menu close and inspector visibility are reconciled by the subsequent Slate layout pass.
+                if (bPicked) return false;
+            }
+            else Paint();
+        }
+        else Test.AddError(TEXT("Timed out waiting for Dream Workshop viewport."));
+        GLevelEditorModeTools().ActivateDefaultMode();
+        Camera.Reset();
+        if (Temporary.IsValid()) { Temporary->CancelStroke(); Temporary->Destroy(); }
+        return true;
+    }
+};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorkshopModeRoutingTest, "DreamWorkshop.Providers.ModeRouting",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FDreamWorkshopModeRoutingTest::RunTest(const FString&)
+{
+    if (!FModuleManager::Get().IsModuleLoaded(TEXT("DreamWorkshopEditor")))
+    {
+        AddInfo(TEXT("Enable DreamWorkshop to test cross-plugin input routing."));
+        return true;
+    }
+    if (!GEditor || !GEditor->GetActiveViewport() || GEditor->PlayWorld || !GLevelEditorModeTools().IsDefaultModeActive())
+    {
+        AddError(TEXT("Use a level editor viewport in Selection mode outside PIE."));
+        return false;
+    }
+    GLevelEditorModeTools().ActivateMode(DreamGroundWorkshopTest::ModeId);
+    FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<DreamGroundWorkshopTest::FExercise>(*this));
+    return true;
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamViewportStrokeTest, "DreamComputeShader.Editor.ViewportStroke",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)

@@ -120,6 +120,7 @@ void ADreamGround::InvalidateWork()
     ++Epoch;
     bStrokeOpen = false;
     bHasDabs = false;
+    bPreviewStroke = false;
     PendingDabs.Reset();
     OutstandingSnapshots = 0;
 }
@@ -302,7 +303,28 @@ bool ADreamGround::BeginStroke()
     if (BrushMode == EDreamBrushMode::Flatten && OutstandingSnapshots > 0) GPU.FinishReadbacks();
     bStrokeOpen = true;
     bHasDabs = false;
+    bPreviewStroke = false;
     return true;
+}
+
+bool ADreamGround::BeginPreviewStroke()
+{
+    if (!BeginStroke()) return false;
+    bPreviewStroke = true;
+    return true;
+}
+
+void ADreamGround::CancelStroke()
+{
+    if (!bStrokeOpen) return;
+    bStrokeOpen = bPreviewStroke = false;
+    PendingDabs.Reset();
+    if (!bHasDabs) return;
+    bHasDabs = false;
+    // Only released strokes have readbacks. Finish them before restoring the CPU grid, or
+    // a very quick Esc on the next stroke can undo a previous, already committed stroke.
+    if (OutstandingSnapshots > 0) GPU.FinishReadbacks();
+    if (Surface && !IsActorBeingDestroyed()) GPU.Upload(Surface, GridSize, Cells);
 }
 
 void ADreamGround::ApplyDab(FVector WorldPosition)
@@ -319,7 +341,7 @@ void ADreamGround::ApplyDab(FVector WorldPosition)
     {
         FlattenHeight = SampleHeightAtGrid(Dab.GridCenter.X, Dab.GridCenter.Y);
         // Save All must visit this level even if it runs before the release/snapshot callback.
-        MarkPackageDirty();
+        if (!bPreviewStroke) MarkPackageDirty();
     }
     const FIntRect Rect(
         FMath::Clamp(FMath::FloorToInt(Dab.GridCenter.X-Dab.RadiusCells), 0, GridSize),
@@ -360,6 +382,8 @@ void ADreamGround::EndStroke()
 {
     if (!bStrokeOpen) return;
     bStrokeOpen = false;
+    if (bPreviewStroke && bHasDabs) MarkPackageDirty();
+    bPreviewStroke = false;
     if (!bHasDabs) return;
     bHasDabs = false;
     FlushDabs();
@@ -467,7 +491,8 @@ void ADreamGround::PreEditChange(FProperty* PropertyAboutToChange)
     // The base class captures its undo snapshot and may unregister our components.
     if (!GIsTransacting && Surface && IsBusy())
     {
-        EndStroke();
+        if (bPreviewStroke) CancelStroke();
+        else EndStroke();
         if (OutstandingSnapshots > 0) GPU.FinishReadbacks();
     }
     Super::PreEditChange(PropertyAboutToChange);
@@ -477,7 +502,8 @@ void ADreamGround::PreSave(FObjectPreSaveContext SaveContext)
 {
     if (!IsTemplate() && Surface)
     {
-        EndStroke();
+        if (bPreviewStroke) CancelStroke();
+        else EndStroke();
         if (OutstandingSnapshots > 0) GPU.FinishReadbacks();
     }
     Super::PreSave(SaveContext);

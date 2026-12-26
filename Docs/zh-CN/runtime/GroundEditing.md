@@ -9,10 +9,16 @@ UE 5.8.4 · Windows · D3D12 / SM6
 ## 打开与操作
 
 1. 双击 `DreamGroundDemo.uproject`。打开地图 `/DreamComputeShader/Examples/L_DreamGround`，其中 包含一块 64 m × 64 m 的地面，已用真实笔刷画过道路和山坡。要新建空白地面，可在 Place Actors 中搜索 **Dream Ground**。
-2. 在 Outliner 选中 **Dream Ground**。在 Details 的 Dream Ground 工具区选 **Start brush**，左键拖动落笔，松开结束一笔。按 Esc 返回选择模式。Alt 或鼠标右键用于视口导航。
+2. 在 Outliner 选中 **Dream Ground**。在 Details 的 Dream Ground 工具区选 **Start brush**，左键拖动落笔，松开结束一笔。拖动时按 Esc 放弃当前笔画，空闲时按 Esc 返回选择模式。Alt 或鼠标右键用于视口导航。
 3. `Brush Mode` 可选 Paint Road、Erase Road、Raise、Lower、Flatten。`Brush Radius` 使用厘米。画路、擦路和整平的 `Brush Strength` 取 0–1，抬高和压低取每次笔触中心的厘米数，例如 25。整平的基准高度取按下位置。Ctrl+Z / Ctrl+Y 撤销和重做。
 4. 点 **Bake Static Mesh…**，选择新的 /Game 资产路径。地形高度落实到顶点，路权重写入顶点色 R，资产带 UV、法线和切线。本工程另附已烘焙的 `/DreamComputeShader/Examples/SM_DreamGround_Example`。
 5. 若想保留这张示例图，可复制地图后再保存自己的地面。CPU 侧查询 `GetHeightAt`、`GetRoadAt` 返回已提交的格点值，`IsBusy` 可用于等待当前笔触提交。
+
+## 在 Dream Workshop 中操作
+
+编译编辑器时，若相邻目录已安装 DreamWorkshop 及其 SDK，启用工作台即可在工具库搜索 **地形笔刷**。从参数面板选择已有高度场，或点 **新建目标** 在视图焦点创建地面。使用 Blender 风格键位时，按 **S → 1.5 → Enter** 可将半径调整为原来的 1.5 倍。按 Esc 放弃调整。
+
+编辑器中的笔画在松开左键时提交。绘制途中按 Esc、丢失焦点或保存关卡会丢弃未提交的草稿。之前已提交的笔画即使还在等待 GPU 回读，也会保留。两次提交之间的取消不会产生额外的撤销记录。
 
 ## 使用旧版 HLSL 笔刷文件
 

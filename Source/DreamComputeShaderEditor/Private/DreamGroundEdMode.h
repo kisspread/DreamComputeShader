@@ -16,6 +16,10 @@ public:
     virtual bool InputKey(FEditorViewportClient* Client, FViewport* Viewport, FKey Key, EInputEvent Event) override;
     virtual void Render(const FSceneView* View, FViewport* Viewport, FPrimitiveDrawInterface* PDI) override;
     virtual bool UsesTransformWidget() const override { return false; }
+    void SetWorkshopTarget(ADreamGround* Ground);
+    void SetPreviewRadius(float Radius) { PreviewRadius = Radius; }
+    bool HasDraft() const { return StrokeViewport != nullptr; }
+    void CancelDraft();
 
 private:
     bool UpdateHit(FEditorViewportClient* Client, FViewport* Viewport);
@@ -24,6 +28,9 @@ private:
 
     TWeakObjectPtr<ADreamGround> HoverGround;
     TWeakObjectPtr<ADreamGround> StrokeGround;
+    TWeakObjectPtr<ADreamGround> WorkshopTarget;
+    bool bWorkshop = false;
+    float PreviewRadius = 0.f;
     FVector HoverPoint = FVector::ZeroVector;
     FVector LastStrokePoint = FVector::ZeroVector;
     FViewport* HoverViewport = nullptr;

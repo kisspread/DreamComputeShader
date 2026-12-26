@@ -6,6 +6,7 @@
 #include "Engine/Selection.h"
 #include "EngineUtils.h"
 #include "InputCoreTypes.h"
+#include "LevelUtils.h"
 #include "PrimitiveDrawingUtils.h"
 #include "UnrealClient.h"
 
@@ -29,14 +30,20 @@ bool FDreamGroundEdMode::UpdateHit(FEditorViewportClient* Client, FViewport* Vie
     const FVector Origin = Cursor.GetOrigin();
     const FVector Direction = Cursor.GetDirection();
     ADreamGround* Preferred = StrokeGround.Get();
-    if (!Preferred)
+    if (bWorkshop)
+    {
+        Preferred = WorkshopTarget.Get();
+        if (!Preferred || Preferred->GetWorld() != Client->GetWorld()) return false;
+    }
+    else if (!Preferred)
     {
         USelection* Selection = GetModeManager()->GetSelectedActors();
         if (Selection && Selection->Num() == 1) Preferred = Cast<ADreamGround>(Selection->GetSelectedObject(0));
     }
     if (Preferred)
     {
-        if (Preferred->IsHiddenEd() || !Preferred->RaycastGround(Origin, Direction, HoverPoint)) return false;
+        if (Preferred->IsHiddenEd() || FLevelUtils::IsLevelLocked(Preferred->GetLevel()) ||
+            !Preferred->RaycastGround(Origin, Direction, HoverPoint)) return false;
         HoverGround = Preferred;
         return true;
     }
@@ -45,7 +52,7 @@ bool FDreamGroundEdMode::UpdateHit(FEditorViewportClient* Client, FViewport* Vie
     for (TActorIterator<ADreamGround> It(GetWorld()); It; ++It)
     {
         FVector Hit;
-        if (It->IsHiddenEd() || !It->RaycastGround(Origin, Direction, Hit)) continue;
+        if (It->IsHiddenEd() || FLevelUtils::IsLevelLocked(It->GetLevel()) || !It->RaycastGround(Origin, Direction, Hit)) continue;
         const double Distance = FVector::DistSquared(Origin, Hit);
         if (Distance < Closest)
         {
@@ -88,19 +95,40 @@ void FDreamGroundEdMode::ApplyInterpolated()
 
 void FDreamGroundEdMode::FinishStroke()
 {
-    if (ADreamGround* Ground = StrokeGround.Get()) Ground->EndStroke();
+    if (ADreamGround* Ground = StrokeGround.Get())
+    {
+        if (Ground->IsHiddenEd() || FLevelUtils::IsLevelLocked(Ground->GetLevel())) Ground->CancelStroke();
+        else Ground->EndStroke();
+    }
     StrokeGround.Reset();
     bContinueSegment = false;
-    if (StrokeViewport && StrokeViewport->HasMouseCapture()) StrokeViewport->CaptureMouse(false);
+    FViewport* Released = StrokeViewport;
     StrokeViewport = nullptr;
+    if (Released && Released->HasMouseCapture()) Released->CaptureMouse(false);
+}
+
+void FDreamGroundEdMode::SetWorkshopTarget(ADreamGround* Ground)
+{
+    bWorkshop = true;
+    WorkshopTarget = Ground;
+}
+
+void FDreamGroundEdMode::CancelDraft()
+{
+    PreviewRadius = 0.f;
+    if (ADreamGround* Ground = StrokeGround.Get()) Ground->CancelStroke();
+    StrokeGround.Reset();
+    HoverGround.Reset();
+    HoverViewport = nullptr;
+    FinishStroke();
 }
 
 bool FDreamGroundEdMode::InputKey(FEditorViewportClient* Client, FViewport* Viewport, FKey Key, EInputEvent Event)
 {
     if (Key == EKeys::Escape && Event == IE_Pressed)
     {
-        FinishStroke();
-        GetModeManager()->ActivateDefaultMode();
+        if (HasDraft()) CancelDraft();
+        else if (!bWorkshop) GetModeManager()->ActivateDefaultMode();
         return true;
     }
     if (Key == EKeys::LeftMouseButton && Event == IE_Released && StrokeViewport == Viewport)
@@ -112,7 +140,7 @@ bool FDreamGroundEdMode::InputKey(FEditorViewportClient* Client, FViewport* View
     }
     if (Key == EKeys::LeftMouseButton && Event == IE_Pressed && UpdateHit(Client, Viewport))
     {
-        if (!HoverGround->BeginStroke()) return true;
+        if (HasDraft() || !HoverGround->BeginPreviewStroke()) return true;
         StrokeGround = HoverGround;
         StrokeViewport = Viewport;
         bContinueSegment = false;
@@ -129,7 +157,7 @@ bool FDreamGroundEdMode::MouseMove(FEditorViewportClient* Client, FViewport* Vie
     const bool bHit = UpdateHit(Client, Viewport);
     if (StrokeViewport == Viewport)
     {
-        if (Navigating(Viewport)) FinishStroke();
+        if (Navigating(Viewport)) CancelDraft();
         else ApplyInterpolated();
     }
     Viewport->Invalidate();
@@ -151,15 +179,13 @@ bool FDreamGroundEdMode::MouseLeave(FEditorViewportClient* Client, FViewport* Vi
 
 bool FDreamGroundEdMode::LostFocus(FEditorViewportClient* Client, FViewport* Viewport)
 {
-    if (StrokeViewport == Viewport) FinishStroke();
+    if (StrokeViewport == Viewport) CancelDraft();
     return FEdMode::LostFocus(Client, Viewport);
 }
 
 void FDreamGroundEdMode::Exit()
 {
-    FinishStroke();
-    HoverGround.Reset();
-    HoverViewport = nullptr;
+    CancelDraft();
     FEdMode::Exit();
 }
 
@@ -172,6 +198,6 @@ void FDreamGroundEdMode::Render(const FSceneView* View, FViewport* Viewport, FPr
         const FTransform& Transform = Ground->GetActorTransform();
         DrawCircle(PDI, HoverPoint, Transform.TransformVector(FVector::ForwardVector),
             Transform.TransformVector(FVector::RightVector), FLinearColor::Yellow,
-            Ground->BrushRadius, 64, SDPG_Foreground, 1.5f, 0.f, true);
+            PreviewRadius > 0.f ? PreviewRadius : Ground->BrushRadius, 64, SDPG_Foreground, 1.5f, 0.f, true);
     }
 }
