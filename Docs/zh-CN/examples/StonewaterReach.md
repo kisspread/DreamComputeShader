@@ -1,5 +1,13 @@
 # 石峡双溪
 
+## 在工坊绘制的河道上使用
+
+构建时同级目录中有 DreamGeology 河流 SDK，且已启用 DreamComputeShaderExamples 时，可在 **地图地形 → 选河流 → 石峡双溪** 切换。原图的水位、河床和岸线由地图图层决定。沿河道和横断面采样得到 192 × 128 的计算域，每条河分别保存水深、流量、泡沫和历史状态。[GuidedReach.dcomp](../../../DreamSource/Compute/GuidedReach.dcomp) 在 `init` 接收河床 `Bed`、目标水深和流速 `Profile`、方向和弯曲度 `Frame`。每次 `tick` 两次调用 [AdvanceWater](../../../DreamSource/Compute/Watershed.hlsl)，把结果写到位移、法线和流速纹理。流速为零时停算，地形编辑改变断面后重新初始化。
+
+工坊的计算域按河长和宽度伸缩，水位向图层设定值回归，适合在固定河道内表现水流。显式闸门、自由漫溢、静态网格障碍物采集和检查点仍请使用下面的独立场景。[地图实现](../../../Source/DreamComputeShaderExamples/Private/Water/DreamGuidedReach.cpp) 共享原示例的求解器和水色计算，使用 [guided_water_material](../../../Scripts/Build/BuildStonewaterReach.py) 生成的 `M_GuidedReachWater`，在较长河道上按世界尺寸添加细波。无需重新生成原关卡。渲染设备验证可用 `DreamWorkshop.Rivers.ShallowFlow`。
+
+## 独立场景
+
 打开 `/DreamComputeShader/Examples/PipelineLab/L_StonewaterReach` 并点 Play。默认画面载入的是在这张河床上实际求解 36 秒后烘入关卡的水态。两股水从不同高程进入河谷，沿岩阶跌落，在闸前汇集；流量大时可经侧滩绕行。打开闸板观察下游水头，再停掉两股泉，比较正在流动的水和退水后留在岩石上的湿痕。
 
 | 操作 | 作用 |

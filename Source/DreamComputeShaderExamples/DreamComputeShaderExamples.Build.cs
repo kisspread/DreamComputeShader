@@ -4,6 +4,15 @@ public class DreamComputeShaderExamples : ModuleRules
 {
     public DreamComputeShaderExamples(ReadOnlyTargetRules Target) : base(Target)
     {
+        string RiverSDK = System.IO.Path.GetFullPath(System.IO.Path.Combine(PluginDirectory, "..", "DreamGeology", "SDK"));
+        string RiverHeader = System.IO.Path.Combine(RiverSDK, "DreamMapRiver.h");
+        bool HasRiverAPI = System.IO.File.Exists(RiverHeader);
+        PrivateDefinitions.Add("WITH_DREAM_MAP_RIVERS=" + (HasRiverAPI ? "1" : "0"));
+        if (HasRiverAPI)
+        {
+            PrivateIncludePaths.Add(RiverSDK);
+            ExternalDependencies.Add(RiverHeader);
+        }
         string WorkshopSdk = System.IO.Path.GetFullPath(System.IO.Path.Combine(PluginDirectory, "..", "DreamWorkshop", "SDK"));
         bool HasWorkshop = Target.bBuildEditor && System.IO.File.Exists(System.IO.Path.Combine(WorkshopSdk, "DreamWorkshopLegacyAdapter.h"));
         PrivateDefinitions.Add("WITH_DREAM_WORKSHOP=" + (HasWorkshop ? "1" : "0"));

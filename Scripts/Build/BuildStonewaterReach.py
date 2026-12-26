@@ -76,7 +76,7 @@ def terrain_height(x,y):
         height+=h*ell(x,y,cx,cy,rx,ry)
     return height
 
-def make_material(name, water, rebuild):
+def make_material(name, water, rebuild, *, guided=False):
     path=FOLDER+"/"+name
     m=ue.load_asset(path) if ASSETS.does_asset_exist(path) else None
     if m and not rebuild: return m
@@ -113,18 +113,30 @@ def make_material(name, water, rebuild):
         m.set_editor_property("two_sided",True)
         m.set_editor_property("tangent_space_normal",False)
         dis=sample("DisplacementMap",-595)
-        disp=custom("Captured surface height","return P.xyz;",f3,[("P",dis,"")],-290,-600)
+        if guided:
+            section=node(ue.MaterialExpressionTextureCoordinate,-1050,-815)
+            section.set_editor_property("coordinate_index",1)
+            disp=custom("Fixed banks and junctions","return P.xyz*saturate(Section.x);",
+                        f3,[("P",dis,""),("Section",section,"")],-290,-600)
+            flow=custom("Depth of the clipped river bed","return float4(F.rgb,max(0.,Section.y));",
+                        f4,[("F",flow,""),("Section",section,"")],-415,140)
+        else:
+            disp=custom("Captured surface height","return P.xyz;",f3,[("P",dis,"")],-290,-600)
         trans=node(ue.MaterialExpressionTransform,-60,-600)
         trans.set_editor_property("transform_source_type",ue.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
         trans.set_editor_property("transform_type",ue.MaterialVectorCoordTransform.TRANSFORM_WORLD)
         assert LE.connect_material_expressions(disp,"",trans,"")
         assert LE.connect_material_property(trans,"",ue.MaterialProperty.MP_WORLD_POSITION_OFFSET)
         nt=sample("NormalMap",-320)
+        time=node(ue.MaterialExpressionTime,-595,650)
+        if guided:
+            nt=custom("Short ripples carried by the solved current",GUIDED_NOISE+GUIDED_RIPPLES,f4,
+                [("Flow",flow,""),("Surface",nt,""),("Place",pos,""),("Clock",time,"")],-399,-320)
         n=custom("Signed flow surface normal","return dot(T.xyz,T.xyz)>.05 ? normalize(T.xyz) : float3(0,0,1);",f3,[("T",nt,"")],-235,-330)
         assert LE.connect_material_property(n,"",ue.MaterialProperty.MP_NORMAL)
         cam=node(ue.MaterialExpressionCameraVectorWS,-595,350)
-        time=node(ue.MaterialExpressionTime,-595,650)
-        optical=custom("River optics: depth, flow direction and advected foam",WATER_OPTICS,f4,
+        optical=custom("River optics: depth, flow direction and advected foam",
+            (GUIDED_NOISE if guided else REACH_NOISE) + WATER_OPTICS,f4,
             [("Flow",flow,""),("Surface",nt,""),("Place",pos,""),("View",cam,""),("Clock",time,"")],-260,50)
         col=custom("River colour","return C.rgb;",f3,[("C",optical,"")],10,50)
         alpha=custom("Dry shore and submerged gravel","return C.a;",f1,[("C",optical,"")],10,160)
@@ -138,11 +150,13 @@ def make_material(name, water, rebuild):
         rough=custom("Wet rock sheen","return lerp(.9,.27,saturate(Flow.b));",f1,[("Flow",flow,"")],-130,140)
     assert LE.connect_material_property(col,"",ue.MaterialProperty.MP_BASE_COLOR)
     assert LE.connect_material_property(rough,"",ue.MaterialProperty.MP_ROUGHNESS)
-    LE.recompile_material(m)
+    errors=LE.recompile_material(m)
+    if errors:
+        raise RuntimeError(f"{name} failed to compile: {list(errors)}")
     assert ASSETS.save_loaded_asset(m,False)
     return m
 
-WATER_OPTICS="""
+REACH_NOISE="""
 struct RillNoise {
     float noise(float2 p) {
         float2 i=floor(p),f=frac(p); f=f*f*(3.-2.*f);
@@ -155,6 +169,56 @@ struct RillNoise {
         return .55*broad+.33*pools+.12*noise(p*.17+float2(.8,broad*.6));
     }
 };
+"""
+# A long map river may be many kilometres from the origin. A corner shared
+# by adjacent cells must use exactly the same inputs, even at large offsets.
+# Keep the published Stonewater Reach material and demo independent.
+GUIDED_NOISE="""
+struct RillNoise {
+    float noise(float2 p) {
+        int2 cell=int2(floor(p));
+        float2 f=frac(p);
+        f=f*f*f*(f*(f*6.-15.)+10.);
+        uint4 x=asuint(cell.x)+uint4(0,1,0,1);
+        uint4 y=asuint(cell.y)+uint4(0,0,1,1);
+        uint4 h=x*0x8da6b343u ^ y*0xd8163841u;
+        h^=h>>16; h*=0x7feb352du; h^=h>>15; h*=0x846ca68bu; h^=h>>16;
+        float4 j=float4(h>>8)*(1./16777216.);
+        return lerp(lerp(j.x,j.y,f.x),lerp(j.z,j.w,f.x),f.y);
+    }
+    float lace(float2 p) {
+        // Rotate successive octaves and curl the fine threads around eddies.
+        float2 q=float2(.8*p.x-.6*p.y,.6*p.x+.8*p.y);
+        float broad=noise(q*.021);
+        float pools=noise(p*.055+float2(broad*2.7,-broad*1.6));
+        float tendrils=noise(q*.128+float2(pools*1.3,broad*2.1));
+        return .41*broad+.34*pools+.25*tendrils-.115;
+    }
+    float2 ripple(float2 p, float fine) {
+        float2 q=float2(.8*p.x-.6*p.y,.6*p.x+.8*p.y);
+        float2 mid=float2(noise(q*.036),noise(q*.061+7.4))-.5;
+        float2 r=p*.132+mid.yx*1.24;
+        return .60*mid+fine*.32*(float2(noise(r),noise(r.yx+13.))-.5);
+    }
+};
+"""
+GUIDED_RIPPLES="""
+// The original 20 cm grid becomes anisotropic in a long, narrow reach.
+// Work in world cm for capillary detail and fade it below pixel size.
+RillNoise field;
+float2 p=Place.xy;
+float t=frac(Clock*.67);
+float2 drift=Flow.xy*.94;
+float footprint=max(length(ddx(p)),length(ddy(p)));
+float fine=1.-smoothstep(1.4,6.,footprint);
+float2 r=lerp(field.ripple(p-drift*(t-.5),fine),
+              field.ripple(p-drift*(frac(t+.5)-.5),fine),abs(2.*t-1.));
+float energy=smoothstep(2.,145.,length(Flow.xy))*smoothstep(0.,18.,Flow.a);
+float3 normal=normalize(float3(Surface.xy+r*energy*(1.-smoothstep(7.,23.,footprint)),max(.01,Surface.z)));
+float froth=saturate(Surface.w*(.66+energy*.42)+energy*max(0.,length(r)-.18)*.64);
+return float4(normal,froth);
+"""
+WATER_OPTICS="""
 RillNoise field;
 float depth = max(0.,Flow.a);
 clip(depth-.85);
@@ -193,6 +257,7 @@ return lerp(c,c*float3(.43,.52,.53),wet);
 
 def terrain_material(rebuild=False): return make_material("M_StratifiedBanks",False,rebuild)
 def water_material(rebuild=False): return make_material("M_ReachWater",True,rebuild)
+def guided_water_material(rebuild=False): return make_material("M_GuidedReachWater",True,rebuild,guided=True)
 
 def bed(rebuild=False):
     path=FOLDER+"/SM_ReachBed"

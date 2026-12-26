@@ -1,0 +1,108 @@
+// Shallow flow on a fixed, surveyed ribbon. X = downstream, Y = across.
+// The same flux, limiter and foam transport as Stonewater Reach. Nudging keeps
+// editing independent of the run time of the simulation. All lengths are cm.
+pipeline GuidedReach {
+    param DeltaTime:float=0.016666667;
+    param Seconds:float=0;
+    input Bed:buffer<float>(capacity=24576);
+    // target solver depth, target speed, aeration, measured depth
+    input Profile:buffer<float4>(capacity=24576);
+    // world-space tangent XY, water slope, signed bend
+    input Frame:buffer<float4>(capacity=24576);
+    state Water:buffer<float4>(capacity=24576);
+    state Memory:buffer<float4>(capacity=24576);
+    state TileList:buffer<uint>(capacity=384);
+    state TileCount:counter(of=TileList);
+    temp Settings:buffer<float4>(capacity=1);
+    temp Half:buffer<float4>(capacity=24576);
+    state SurfaceOffset:texture2d<float4>(size=(192,128));
+    state SurfaceNormal:texture2d<float4>(size=(192,128));
+    state FlowWet:texture2d<float4>(size=(192,128));
+
+    hlslfun Tiles {
+        threads=(64,1,1);
+        write Ids:buffer<uint>; write Count:counter;
+        hlsl="""Ids[Index]=Index; if (Index==0) Count[0]=384;""";
+    }
+    hlslfun Start {
+        threads=(64,1,1);
+        read Guide:buffer<float4>; write State0:buffer<float4>; write History:buffer<float4>;
+        hlsl="""
+            float4 g=Guide[Index];
+            State0[Index]=float4(g.x,g.x*g.y,0,g.z);
+            History[Index]=float4(saturate(g.x),0,0,0);
+        """;
+    }
+    hlslfun Constrain {
+        threads=(64,1,1);
+        param Dt:float; param Clock:float;
+        read Guide:buffer<float4>; read Orientation:buffer<float4>;
+        readwrite Current:buffer<float4>; write Control:buffer<float4>;
+        hlsl="""
+            float dt=clamp(Dt,0.,1./60.);
+            if (Index==0) Control[0]=float4(dt,0,0,0);
+            float4 g=Guide[Index], s=Current[Index];
+            float2 v=s.x>.002 ? s.yz/s.x : 0;
+            float2 p=float2(Index%192,Index/192);
+            float e=saturate(g.y/140.);
+            float phase=.52*p.x-Clock*(1.7+e)+1.45*sin(.18*p.y);
+            float eddy=sin(phase)*cos(.41*p.y+.13*p.x-Clock*1.65);
+            float drive=g.y*(1.+.11*eddy);
+            float h=lerp(s.x,g.x,1.-exp(-dt*3.8));
+            float across=g.y*(.08*sin(phase*.72)+.18*Orientation[Index].w);
+            v=lerp(v,float2(drive,across),1.-exp(-dt*3.2));
+            if (p.x<2. || p.x>189.) { h=g.x; v=float2(g.y,0); }
+            float air=lerp(s.w,g.z*(.82+.18*eddy),1.-exp(-dt*1.9));
+            Current[Index]=g.x>.002 ? float4(h,h*v,air) : 0;
+        """;
+    }
+    hlslfun Integrate {
+        read TileIds:buffer<uint>; read Ground:buffer<float>; read Control:buffer<float4>;
+        read Previous:buffer<float4>; write Next:buffer<float4>; readwrite History:buffer<float4>;
+        source=file("Watershed.hlsl"); entry=AdvanceWater;
+    }
+    hlslfun Show {
+        threads=(8,8,1);
+        read Guide:buffer<float4>; read Orientation:buffer<float4>; read Current:buffer<float4>;
+        write Displace:texture2d<float4>; write Basis:texture2d<float4>; write Flow:texture2d<float4>;
+        param Clock:float;
+        hlsl="""
+            uint i=Cell.x+Cell.y*192;
+            float4 g=Guide[i], a=Orientation[i], s=Current[i];
+            float2 across=float2(-a.y,a.x);
+            float2 u=s.x>.002 ? s.yz/s.x : 0;
+            float shore=smoothstep(.1,19.,g.w);
+            float active=smoothstep(.1,65.,g.y)*shore;
+            float2 velocity=(a.xy*u.x+across*u.y)*active;
+            float run=saturate(length(velocity)/205.);
+            float dz=clamp(s.x-g.x,-9.,9.);
+            float2 p=float2(Cell);
+            float l=.55*p.x-Clock*(2.+run*1.9)+1.43*sin(p.y*.37+Clock);
+            float t=.39*p.y+.7*p.x+sin(l+.2*p.y)-Clock*(2.8+run);
+            float2 tilt=(a.xy*(.055*sin(l)+.032*cos(t)+.018*dz)+
+                         across*(.052*cos(t)+.033*sin(1.83*l)))*(.42+run)*active;
+            float3 n=normalize(float3(a.xy*a.z-tilt,1.));
+            float foam=saturate(s.w+.035*abs(dz))*active;
+            float z=clamp(.39*dz+(1.45*sin(l)+.55*cos(t))*run,-.15*g.w,.15*g.w)*active;
+            Displace[Cell]=float4(0,0,z,g.w);
+            Basis[Cell]=float4(n,foam);
+            Flow[Cell]=float4(velocity,shore,g.w);
+        """;
+    }
+    on init {
+        pass Setup {run=Tiles; over=elements(TileList); Ids=TileList; Count=TileCount;}
+        pass Fill {run=Start; over=elements(Water); Guide=Profile; State0=Water; History=Memory;}
+        pass Initial {run=Show; over=elements(FlowWet); Guide=Profile; Orientation=Frame; Current=Water;
+            Displace=SurfaceOffset; Basis=SurfaceNormal; Flow=FlowWet; Clock=Seconds;}
+    }
+    on tick {
+        pass Drive {run=Constrain; over=elements(Water); Dt=DeltaTime; Clock=Seconds; Guide=Profile;
+            Orientation=Frame; Current=Water; Control=Settings;}
+        pass Predictor {run=Integrate; over=groups(TileCount); TileIds=TileList; Ground=Bed; Control=Settings;
+            Previous=Water; Next=Half; History=Memory;}
+        pass Corrector {run=Integrate; over=groups(TileCount); TileIds=TileList; Ground=Bed; Control=Settings;
+            Previous=Half; Next=Water; History=Memory;}
+        pass Present {run=Show; over=elements(FlowWet); Guide=Profile; Orientation=Frame; Current=Water;
+            Displace=SurfaceOffset; Basis=SurfaceNormal; Flow=FlowWet; Clock=Seconds;}
+    }
+}

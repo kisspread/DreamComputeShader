@@ -25,6 +25,8 @@ The companion [Waterworks](../integration/index.md) level depends on other proje
 
 ## Authoring and testing
 
+When DreamGeology's optional river SDK is present at build time, DreamComputeShaderExamples also registers the Stonewater surface for map rivers. [GuidedReach](../../DreamSource/Compute/GuidedReach.dcomp) runs the original [AdvanceWater](../../DreamSource/Compute/Watershed.hlsl) kernel in channel coordinates. Each instance has independent 192 × 128 GPU state. The map controls the reference stage and shoreline. Use the standalone [Stonewater Reach](../zh-CN/examples/StonewaterReach.md) scene for a gate, sources, storage and flood routing. The map adapter needs no additional level.
+
 With a sibling DreamWorkshop SDK present at editor build time, enabling DreamWorkshop adds the Ground brush (`DCS.Ground`) and Town brush (`DCS.Town`) to its tool library. Pick an editable actor in the panel, or create one at the viewport focus. In Workshop, choose the town stroke type from the panel so keys **1–8** always address the hotbar. In the Blender key preset, **S** followed by a scale factor adjusts the Ground brush radius. **Enter** applies the new radius and **Esc** cancels it.
 
 For both ground and town, releasing the mouse commits a stroke. Pressing **Esc** during a stroke discards that draft, including any live GPU terrain preview. The original standalone modes work without DreamWorkshop.

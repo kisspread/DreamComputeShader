@@ -4,6 +4,10 @@
 #include "DreamWatershed.h"
 #include "Materials/MaterialInterface.h"
 
+#if WITH_DREAM_MAP_RIVERS
+namespace DreamGuidedReach { void Register(); void Unregister(); }
+#endif
+
 #if WITH_EDITOR
 #include "DreamMedievalTown.h"
 #include "EdMode.h"
@@ -241,6 +245,9 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
 
     void StartupModule() override
     {
+#if WITH_DREAM_MAP_RIVERS
+        DreamGuidedReach::Register();
+#endif
         IModularFeatures::Get().RegisterModularFeature(Feature(), this);
 #if !UE_BUILD_SHIPPING
         DreamComputePackage::Register();
@@ -255,6 +262,9 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
     }
     void ShutdownModule() override
     {
+#if WITH_DREAM_MAP_RIVERS
+        DreamGuidedReach::Unregister();
+#endif
 #if !UE_BUILD_SHIPPING
         DreamComputePackage::Unregister();
 #endif
