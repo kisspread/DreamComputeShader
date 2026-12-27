@@ -132,17 +132,23 @@ def make_material(name, water, rebuild, *, guided=False):
         if guided:
             nt=custom("Short ripples carried by the solved current",GUIDED_NOISE+GUIDED_RIPPLES,f4,
                 [("Flow",flow,""),("Surface",nt,""),("Place",pos,""),("Clock",time,"")],-399,-320)
+            nt=custom("Rest at shared banks","return lerp(float4(0,0,1,.05),T,smoothstep(0.,1.,Section.x));",f4,
+                [("T",nt,""),("Section",section,"")],-304,-320)
         n=custom("Signed flow surface normal","return dot(T.xyz,T.xyz)>.05 ? normalize(T.xyz) : float3(0,0,1);",f3,[("T",nt,"")],-235,-330)
         assert LE.connect_material_property(n,"",ue.MaterialProperty.MP_NORMAL)
         cam=node(ue.MaterialExpressionCameraVectorWS,-595,350)
         optical=custom("River optics: depth, flow direction and advected foam",
             (GUIDED_NOISE if guided else REACH_NOISE) + WATER_OPTICS,f4,
             [("Flow",flow,""),("Surface",nt,""),("Place",pos,""),("View",cam,""),("Clock",time,"")],-260,50)
+        if guided:
+            optical=custom("Shared junction optics",
+                "return lerp(float4(.025,.112,.119,.56*smoothstep(0.,9.,Section.y)),C,smoothstep(0.,1.,Section.x));",
+                f4,[("C",optical,""),("Section",section,"")],-117,50)
         col=custom("River colour","return C.rgb;",f3,[("C",optical,"")],10,50)
         alpha=custom("Dry shore and submerged gravel","return C.a;",f1,[("C",optical,"")],10,160)
         assert LE.connect_material_property(alpha,"",ue.MaterialProperty.MP_OPACITY)
         rough=custom("Smooth pools, broken water","return lerp(.21,.62,saturate(N.w));",f1,[("N",nt,"")],10,280)
-        il=custom("Sky scattering","return C.rgb*.25;",f3,[("C",optical,"")],10,380)
+        il=custom("Sky scattering","return C.rgb*.32;" if guided else "return C.rgb*.25;",f3,[("C",optical,"")],10,380)
         assert LE.connect_material_property(il,"",ue.MaterialProperty.MP_EMISSIVE_COLOR)
     else:
         col=custom("Sediment, bedrock bands and recently wetted banks",BED_COLOUR,f3,

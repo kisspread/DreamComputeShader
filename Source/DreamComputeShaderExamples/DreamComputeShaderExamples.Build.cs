@@ -10,6 +10,7 @@ public class DreamComputeShaderExamples : ModuleRules
         PrivateDefinitions.Add("WITH_DREAM_MAP_RIVERS=" + (HasRiverAPI ? "1" : "0"));
         if (HasRiverAPI)
         {
+            PrivateDependencyModuleNames.Add("PhysicsCore");
             PrivateIncludePaths.Add(RiverSDK);
             ExternalDependencies.Add(RiverHeader);
         }

@@ -6,6 +6,7 @@
 
 #if WITH_DREAM_MAP_RIVERS
 namespace DreamGuidedReach { void Register(); void Unregister(); }
+namespace DreamRiverBanks { void Register(); void Unregister(); }
 #endif
 
 #if WITH_EDITOR
@@ -247,6 +248,7 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
     {
 #if WITH_DREAM_MAP_RIVERS
         DreamGuidedReach::Register();
+        DreamRiverBanks::Register();
 #endif
         IModularFeatures::Get().RegisterModularFeature(Feature(), this);
 #if !UE_BUILD_SHIPPING
@@ -263,6 +265,7 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
     void ShutdownModule() override
     {
 #if WITH_DREAM_MAP_RIVERS
+        DreamRiverBanks::Unregister();
         DreamGuidedReach::Unregister();
 #endif
 #if !UE_BUILD_SHIPPING

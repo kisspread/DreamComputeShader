@@ -82,7 +82,7 @@ pipeline GuidedReach {
             float2 tilt=(a.xy*(.055*sin(l)+.032*cos(t)+.018*dz)+
                          across*(.052*cos(t)+.033*sin(1.83*l)))*(.42+run)*active;
             float3 n=normalize(float3(a.xy*a.z-tilt,1.));
-            float foam=saturate(s.w+.035*abs(dz))*active;
+            float foam=saturate(s.w+.014*abs(dz))*active;
             float z=clamp(.39*dz+(1.45*sin(l)+.55*cos(t))*run,-.15*g.w,.15*g.w)*active;
             Displace[Cell]=float4(0,0,z,g.w);
             Basis[Cell]=float4(n,foam);

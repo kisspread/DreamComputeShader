@@ -108,12 +108,39 @@ public:
         // The 20 cm Stonewater cell is a simulation coordinate. Fit stage gradients
         // to it, but keep actual water depth for the optical pass and shoreline.
         const float DX = FMath::Max(.01f, Length / (Rows - 1));
+        // Rasterise only the hydraulic stones, in the same station chart as
+        // HydroLab. A submerged rock reduces depth. An emergent rock is a
+        // dry obstacle in the flux solver. Resolve even a sub-row obstruction.
+        TArray<float> Channel=Input.Depth, Wake;
+        Wake.Init(0.f,N);
+        const float DY=FMath::Max(.01f,Width/Cols);
+        for(const auto& Rock:Input.Stones)
+        {
+            if(Rock.Radius<1.f)continue;
+            const float RX=FMath::Max(.72f*DX,Rock.Radius);
+            const float RY=FMath::Max(.72f*DY,Rock.Radius);
+            const int Last=FMath::Min(Rows-1,FMath::CeilToInt((Rock.S+RX*5.f)/DX));
+            for(int X=FMath::Max(0,FMath::FloorToInt((Rock.S-RX*1.5f)/DX));X<=Last;++X)
+                for(int Y=0;Y<Cols;++Y)
+                {
+                    const int I=X*Cols+Y;
+                    if(Channel[I]<=0.f)continue;
+                    const float A=(X*DX-Rock.S)/RX, B=((Y+.5f)*DY-Width*.5f-Rock.T)/RY;
+                    const float R=FMath::Sqrt(A*A+B*B);
+                    if(R<=1.f)
+                        Channel[I]=FMath::Min(Channel[I],FMath::Max(0.f,-Rock.Height));
+                    const float Rim=1.f-FMath::SmoothStep(0.f,.44f,FMath::Abs(R-1.05f));
+                    const float Trail=A>0 ? FMath::Exp(-.53f*A-3.5f*FMath::Square(FMath::Abs(B)-.77f)) : 0.f;
+                    Wake[I]=FMath::Max(Wake[I],.54f*Rim+.66f*Trail);
+                }
+        }
         TArray<float> Bed;
         TArray<FVector4f> Profile, Frame;
         Bed.SetNumUninitialized(N);
         Profile.SetNumUninitialized(N);
         Frame.SetNumUninitialized(N);
         const float Datum = Input.Stations[0].Level;
+        bool bInflow=false;
         for (int32 X = 0; X < Rows; ++X)
         {
             const auto& Cross = Input.Stations[X];
@@ -121,18 +148,24 @@ public:
                 Input.Stations[FMath::Min(X+1,Rows-1)].Level) / (2.f * DX);
             const float Stage = (Cross.Level - Datum) * FMath::Min(1.f, 20.f / DX);
             float Deepest = 1.f;
+            float Area = 0.f;
             for (int32 Y = 0; Y < Cols; ++Y)
-                Deepest = FMath::Max(Deepest, Input.Depth[X * Cols + Y]);
+            {
+                Deepest = FMath::Max(Deepest, Channel[X * Cols + Y]);
+                Area += Channel[X*Cols+Y]*DY;
+            }
+            const float Extra = Area>1.f?Cross.Inflow*1.e6f/Area:0.f;
+            bInflow |= Extra>0.f;
             for (int32 Y = 0; Y < Cols; ++Y)
             {
                 const int32 K = X + Rows * Y;
-                const float Depth = Input.Depth[X * Cols + Y];
+                const float Depth = Channel[X * Cols + Y];
                 const float H = FMath::Min(135.f, Depth);
-                const float Speed = FMath::Clamp(Input.Speed * (.60f + .55f * FMath::Sqrt(Depth / Deepest)) *
+                const float Speed = FMath::Clamp((Input.Speed+Extra) * (.60f + .55f * FMath::Sqrt(Depth / Deepest)) *
                     (1.f + FMath::Clamp(Grade * 4.f, -.2f, .8f)), 0.f, 370.f);
                 const float Ripple = FMath::SmoothStep(25.f, 220.f, Speed);
-                const float Foam = FMath::Clamp(Ripple * (.32f + .45f * FMath::Abs(Cross.Curvature)
-                    + 3.4f * FMath::Max(Grade, 0.f) + .6f * (1.f - Depth / Deepest)), 0.f, .95f);
+                const float Foam = FMath::Clamp(Ripple * (.07f + Wake[X*Cols+Y] + .35f * FMath::Abs(Cross.Curvature)
+                    + 3.4f * FMath::Max(Grade, 0.f) + .28f * (1.f - Depth / Deepest)), 0.f, .95f);
                 Bed[K] = H > 0.f ? Stage - H : Stage + 50.f;
                 Profile[K] = FVector4f(H, H > 0.f ? Speed : 0.f, H > 0.f ? Foam : 0.f, Depth);
                 Frame[K] = FVector4f(Cross.Direction.X, Cross.Direction.Y, FMath::Clamp(Grade, -.8f, .8f), Cross.Curvature);
@@ -151,7 +184,7 @@ public:
         Shader->SetTextureParameterValue(TEXT("DisplacementMap"), Offset.Get());
         Shader->SetTextureParameterValue(TEXT("NormalMap"), Normal.Get());
         Shader->SetTextureParameterValue(TEXT("FlowWet"), Flow.Get());
-        bRunning = Input.Speed > 0.f;
+        bRunning = Input.Speed > 0.f || bInflow;
         return true;
     }
 
@@ -275,6 +308,17 @@ bool FGuidedReachTest::RunTest(const FString&)
     }
     AddInfo(FString::Printf(TEXT("GPU: %d/%d cells changed discharge in 90 steps, peak foam %.3f"), Moving, N, Peak));
     TestTrue(TEXT("Flux and foam evolved"), Moving > N / 2 && Peak > .1);
+    DreamMapRiver::FStone& Stone=Channel.Stones.AddDefaulted_GetRef();
+    Stone.S=Channel.Length*55.f/(Rows-1);
+    Stone.Radius=82.f;
+    Stone.Height=40.f;
+    FReach Blocked;
+    if(!Blocked.Start(*Owner,Channel,Error)) { AddError(Error); return false; }
+    for(int I=0;I<14;++I)Blocked.Tick(2.f*Dt);
+    if(!Blocked.SampleState(Unchanged,Error)) { AddError(Error); return false; }
+    TestTrue(TEXT("Stone interrupts discharge and deflects the two shoulders"),
+        Unchanged[64*Rows+55].X<.05f && FMath::Abs(Unchanged[46*Rows+54].Z)>1.f &&
+        Unchanged[46*Rows+54].Z*Unchanged[81*Rows+54].Z<0.f);
     Channel.Speed = 0.f;
     FReach Pool;
     if (!Pool.Start(*Owner, Channel, Error) || !Pool.SampleState(Initial, Error))

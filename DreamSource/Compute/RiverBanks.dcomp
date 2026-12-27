@@ -1,0 +1,55 @@
+// A bounded, independently rebuildable run of 512 river intervals. The final survey
+// station is shared with the next run. Masks and measures are terrain-local centimetres.
+pipeline RiverBanks {
+    record BankSite { float4 BottomRadius; float4 Profile; }
+    input Header:buffer<uint4>(capacity=2);
+    input Survey:buffer<float4>(capacity=32832);
+    input Suitability:buffer<float>(capacity=32832);
+    input Painted:buffer<BankSite>(capacity=128);
+    input Exclusions:buffer<float4>(capacity=2048);
+
+    state Gravel:buffer<DreamInstance>(capacity=9344);
+    state Reeds:buffer<DreamInstance>(capacity=2176);
+    state Sedge:buffer<DreamInstance>(capacity=4096);
+    state Willow:buffer<DreamInstance>(capacity=1024);
+
+    // Up to 128 emergent slabs plus 128 authored or hydraulically active stones.
+    temp Jobs:buffer<BankSite>(capacity=256);
+    temp Layout:buffer<uint2>(capacity=256);
+    // Each sector uses 18 hard-edge corners and 24 indices. At most 12 sectors per stone.
+    state Positions:buffer<float4>(capacity=55296);
+    state Normals:buffer<float4>(capacity=55296);
+    state Indices:buffer<uint>(capacity=73728);
+    state IndexCount:counter(of=Indices);
+
+    hlslfun Scatter {
+        read Rules:buffer<uint4>; read Bed:buffer<float4>; read Mask:buffer<float>;
+        read Anchors:buffer<BankSite>; read Reserve:buffer<float4>;
+        write Chips:buffer<DreamInstance>; write Rush:buffer<DreamInstance>;
+        write Tufts:buffer<DreamInstance>; write Coppice:buffer<DreamInstance>;
+        write Blocks:buffer<BankSite>;
+        source=file("RiverBanks.hlsl"); entry=PlaceBanks;
+    }
+    hlslfun Prefix {
+        read Sites:buffer<BankSite>; write Ranges:buffer<uint2>; write Used:counter;
+        source=file("RiverBanks.hlsl"); entry=PlanStones;
+    }
+    hlslfun Carve {
+        read Sites:buffer<BankSite>; read Plan:buffer<uint2>;
+        write Points:buffer<float4>; write Shading:buffer<float4>; write Faces:buffer<uint>;
+        source=file("RiverBanks.hlsl"); entry=CutStones;
+    }
+    on init {
+        pass SurveyEdges { run=Scatter; over=fixed(1152,1,1);
+            Rules=Header; Bed=Survey; Mask=Suitability; Anchors=Painted; Reserve=Exclusions;
+            Chips=Gravel; Rush=Reeds; Tufts=Sedge; Coppice=Willow; Blocks=Jobs; }
+        pass Compact { run=Prefix; over=elements(Jobs); Sites=Jobs; Ranges=Layout; Used=IndexCount; }
+        pass ShapeRock { run=Carve; over=fixed(3072,1,1);
+            Sites=Jobs; Plan=Layout; Points=Positions; Shading=Normals; Faces=Indices; }
+    }
+    output Shingle=instances(SM_Gravel,Gravel);
+    output Bulrush=instances(SM_Rush,Reeds);
+    output Grass=instances(SM_Sedge,Sedge);
+    output Shrubs=instances(SM_Willow,Willow);
+    output Outcrops=triangle_mesh(M_WashedGneiss,Positions,Normals,Indices,IndexCount);
+}
