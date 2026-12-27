@@ -1,0 +1,49 @@
+// One independently cached batch. A footprint intersects a terrain triangle
+// in at most 4 + 3 corners. Only nonempty intersections contribute indices.
+pipeline RoadMesh {
+    record RoadPiece {
+        float4 A; float4 B; float4 C; float4 D;
+        float4 UV01; float4 UV23;
+    }
+    record RoadCut {
+        uint4 Work; float4 Grid; float4 Plane;
+    }
+    input Pieces:buffer<RoadPiece>(capacity=1024);
+    input Cuts:buffer<RoadCut>(capacity=2048);
+    input Header:buffer<uint>(capacity=1);
+    temp Offset:buffer<uint2>(capacity=2048);
+    temp Totals:buffer<uint>(capacity=32);
+    temp GroupBase:buffer<uint>(capacity=32);
+    state Positions:buffer<float4>(capacity=14336);
+    state Normals:buffer<float4>(capacity=14336);
+    state Indices:buffer<uint>(capacity=30720);
+    state IndexCount:counter(of=Indices);
+
+    hlslfun Clip {
+        read Parts:buffer<RoadPiece>; read Jobs:buffer<RoadCut>; read Used:buffer<uint>;
+        write P:buffer<float4>; write N:buffer<float4>;
+        write Rolls:buffer<uint2>; write Bins:buffer<uint>;
+        source=file("RoadMesh.hlsl"); entry=LayRoad;
+    }
+    hlslfun Reduce {
+        read Partial:buffer<uint>; write Roots:buffer<uint>; write Count:counter;
+        source=file("RoadMesh.hlsl"); entry=SumRows;
+    }
+    hlslfun Connect {
+        read Spans:buffer<uint2>; read Bases:buffer<uint>; write Faces:buffer<uint>;
+        source=file("RoadMesh.hlsl"); entry=ConnectRoad;
+    }
+    on init {
+        pass Fit {
+            run=Clip; over=elements(Cuts); Parts=Pieces; Jobs=Cuts; Used=Header;
+            P=Positions; N=Normals; Rolls=Offset; Bins=Totals;
+        }
+        pass Compact {
+            run=Reduce; over=elements(Totals); Partial=Totals; Roots=GroupBase; Count=IndexCount;
+        }
+        pass Triangulate {
+            run=Connect; over=elements(Cuts); Spans=Offset; Bases=GroupBase; Faces=Indices;
+        }
+    }
+    output Pavement=triangle_mesh(RoadMaterial,Positions,Normals,Indices,IndexCount);
+}

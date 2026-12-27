@@ -25,6 +25,10 @@
 
 在梦境工坊绘制地图河流，观察两岸碎石、芦苇、草丛和矮柳的分布。主石和岸上岩体由 GPU 生成索引网格。[河岸数据和验证](RiverBanks.md) · [计算管线](../../../DreamSource/Compute/RiverBanks.dcomp)
 
+### 工坊路网
+
+在道路交汇处拖动控制点，观察转角铺装和双侧路缘如何随角度和宽度重新生成。[路网数据和验证](RoadMesh.md) · [计算管线](../../../DreamSource/Compute/RoadMesh.dcomp)
+
 ### 跨区物流实验
 
 运行 [PlayLogistics.cmd](../../../Scripts/PlayLogistics.cmd)，按 Tab 离开与返回站点。4,096 个站按 4 Hz 更新库存，当前观察位置只构建一套近景组件。按 V 显式核对 CPU 与 DCS 全网状态。[操作及验证](../../../Docs/zh-CN/examples/Logistics.md) · [管线](../../../DreamSource/Compute/Logistics/Logistics.dcomp)

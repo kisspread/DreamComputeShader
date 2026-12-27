@@ -8,6 +8,9 @@
 namespace DreamGuidedReach { void Register(); void Unregister(); }
 namespace DreamRiverBanks { void Register(); void Unregister(); }
 #endif
+#if WITH_DREAM_MAP_ROADS
+namespace DreamRoadMesh { void Register(); void Unregister(); }
+#endif
 
 #if WITH_EDITOR
 #include "DreamMedievalTown.h"
@@ -250,6 +253,9 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
         DreamGuidedReach::Register();
         DreamRiverBanks::Register();
 #endif
+#if WITH_DREAM_MAP_ROADS
+        DreamRoadMesh::Register();
+#endif
         IModularFeatures::Get().RegisterModularFeature(Feature(), this);
 #if !UE_BUILD_SHIPPING
         DreamComputePackage::Register();
@@ -264,6 +270,9 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
     }
     void ShutdownModule() override
     {
+#if WITH_DREAM_MAP_ROADS
+        DreamRoadMesh::Unregister();
+#endif
 #if WITH_DREAM_MAP_RIVERS
         DreamRiverBanks::Unregister();
         DreamGuidedReach::Unregister();

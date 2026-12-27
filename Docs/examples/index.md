@@ -25,6 +25,8 @@ The companion [Waterworks](../integration/index.md) level depends on other proje
 
 ## Authoring and testing
 
+The optional DreamGeology road SDK enables [RoadMesh](../../DreamSource/Compute/RoadMesh.dcomp). It turns road sections and quadratic junction patches into indexed GPU geometry, clips pavement against terrain triangles and profiles curved kerbs. The map owns the editable graph and collision. See [inputs and verification](../zh-CN/examples/RoadMesh.md).
+
 The same map river can also host [RiverBanks](../../DreamSource/Compute/RiverBanks.dcomp). With the DreamGeology river SDK, DreamComputeShaderExamples registers a shoreline provider for gravel, reeds, sedges, willows and generated outcrops. Each `init` samples the two wet edges and exclusion masks, lays out four GPU instance streams, then computes a compact indexed rock mesh. Painted stones share their centres and radii with the channel obstacles. See [host data and validation](../zh-CN/examples/RiverBanks.md).
 
 When DreamGeology's optional river SDK is present at build time, DreamComputeShaderExamples also registers the Stonewater surface for map rivers. [GuidedReach](../../DreamSource/Compute/GuidedReach.dcomp) runs the original [AdvanceWater](../../DreamSource/Compute/Watershed.hlsl) kernel in channel coordinates. Each instance has independent 192 × 128 GPU state. The map controls the reference stage and shoreline. Use the standalone [Stonewater Reach](../zh-CN/examples/StonewaterReach.md) scene for a gate, sources, storage and flood routing. The map adapter needs no additional level.
