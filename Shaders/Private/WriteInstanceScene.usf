@@ -15,6 +15,14 @@ uint MaxSourceRows;
 uint DirtyStart;
 uint DirtyStop;
 uint InitializeAllSlots;
+#if defined(DCS_PAGED_HISTORY)
+uint HistoryBase;
+uint ResetHistory;
+#else
+// Existing editor binaries can still compile the loose shader during a rolling rebuild.
+static const uint HistoryBase = 0;
+static const uint ResetHistory = 0;
+#endif
 uint DreamPrimitiveId;
 uint PayloadFlags;
 
@@ -23,7 +31,7 @@ uint PayloadFlags;
 void PrepareWrite(uint3 Id : SV_DispatchThreadID)
 {
     uint live = min(LiveCount[0], MaxSourceRows);
-    uint prior = min(PriorCount[0], Capacity);
+    uint prior = ResetHistory != 0u ? 0u : min(PriorCount[HistoryBase + 0], Capacity);
     // On a fresh scene allocation establish visibility for every reserved slot once.
     // On subsequent updates a full producer notification only touches live data.
     uint first = InitializeAllSlots != 0u ? 0u : min(DirtyStart, live);
@@ -38,12 +46,12 @@ void PrepareWrite(uint3 Id : SV_DispatchThreadID)
     WriteRanges[2] = countStart;
     WriteRanges[3] = countStop;
     WriteRanges[4] = live;
-    PriorCount[0] = live;
-    PriorCount[1] = first;
-    PriorCount[2] = stop;
-    PriorCount[3] = countStart;
-    PriorCount[4] = countStop;
-    PriorCount[5] += 1;
+    PriorCount[HistoryBase + 0] = live;
+    PriorCount[HistoryBase + 1] = first;
+    PriorCount[HistoryBase + 2] = stop;
+    PriorCount[HistoryBase + 3] = countStart;
+    PriorCount[HistoryBase + 4] = countStop;
+    PriorCount[HistoryBase + 5] = ResetHistory != 0u ? 1u : PriorCount[HistoryBase + 5] + 1u;
     uint3 groups = GetGroupCountWrapped((work + 63u) / 64u, uint2(65535u, 65535u));
     GroupArgs[0] = groups.x; GroupArgs[1] = groups.y; GroupArgs[2] = groups.z;
 }

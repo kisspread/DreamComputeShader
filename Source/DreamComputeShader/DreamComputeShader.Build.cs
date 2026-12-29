@@ -20,6 +20,12 @@ public class DreamComputeShader : ModuleRules
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "DirectoryWatcher" });
+            if (Target.Platform == UnrealTargetPlatform.Win64)
+            {
+                // Editor automation queries the driver for the actual size of each placed buffer.
+                PrivateDependencyModuleNames.Add("D3D12RHI");
+                AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
+            }
         }
 
         // The DXC backend reads loose files. UAT BuildPlugin has a separate filter.

@@ -54,6 +54,8 @@ struct FDreamPipelineInvocation
     TMap<FName, UTextureRenderTarget2DArray*> ExternalTextureArrays;
 };
 
+struct FDreamSceneOutputHistory;
+struct FDreamSceneHistoryPage;
 struct FDreamGraphStorage;
 struct FDreamGraphEventQueue;
 
@@ -62,6 +64,8 @@ class DREAMCOMPUTESHADER_API FDreamPipelineRenderState
   public:
     FDreamPipelineRenderState();
     ~FDreamPipelineRenderState();
+    // Raw buffers expose backing storage. For a logical counter use FindSRV or the byte offset below.
+    uint32 GetBufferOffset_RenderThread(FName Name) const;
     TRefCountPtr<FRDGPooledBuffer> FindPooled_RenderThread(FName Name) const;
     FBufferRHIRef FindBuffer_RenderThread(FName Name) const;
     FShaderResourceViewRHIRef FindSRV_RenderThread(FName Name) const;
@@ -69,6 +73,12 @@ class DREAMCOMPUTESHADER_API FDreamPipelineRenderState
     TSharedPtr<FDreamTriangleMeshBuffers, ESPMode::ThreadSafe> TriangleBuffers_RenderThread(FName Output, int32 VertexCapacity, int32 IndexCapacity);
 
   private:
+    friend class UDreamInstanceComponent;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FDreamPackedStorageTest;
+#endif
+    TSharedRef<FDreamSceneOutputHistory, ESPMode::ThreadSafe> AcquireHistory_GameThread();
+    TArray<TWeakPtr<FDreamSceneHistoryPage, ESPMode::ThreadSafe>> HistoryPages;
     TUniquePtr<FDreamGraphStorage> Storage;
     friend class FDreamPipelineGPU;
 };

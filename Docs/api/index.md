@@ -27,6 +27,14 @@ Multiple owners can also call LoadSharedFile with the same source identifier and
 
 Keep Left and Right on the owner. At index 64 they contain 128 and 192 respectively. Updating one leaves the other unchanged. For CPU-only validation use `DreamCompute::CheckFile` with [FDiagnostic](../../Source/DreamComputeShader/Public/DreamComputeDiagnostics.h). For integration with a specific event choose an invocation trigger matching the source and bind the required parameters.
 
+For a counter on the render thread, use `FindSRV_RenderThread(Name)` to get a single-element view. `FindPooled_RenderThread` and `FindBuffer_RenderThread` return the backing allocation, which can contain other counters. Use the logical offset for RDG reads and buffer copies, including a triangle mesh's IndexCount.
+
+```cpp
+auto* Buffer = Graph.RegisterExternalBuffer(State->FindPooled_RenderThread(Name));
+const uint32 Offset = State->GetBufferOffset_RenderThread(Name);
+auto* Count = Graph.CreateSRV(FRDGBufferSRVDesc(Buffer, Offset, 1));
+```
+
 | Need | Public interface |
 |---|---|
 | Resolve a provider or project unit | [DreamCompute::Sources](../../Source/DreamComputeShader/Public/DreamComputeSources.h) |

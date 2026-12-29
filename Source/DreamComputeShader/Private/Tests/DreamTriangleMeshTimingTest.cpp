@@ -58,7 +58,7 @@ bool FDreamTriangleMeshTimings::RunTest(const FString&)
                         auto Normal=Graph.RegisterExternalBuffer(State->FindPooled_RenderThread(Out.Normals));
                         auto Index=Graph.RegisterExternalBuffer(State->FindPooled_RenderThread(Out.Indices));
                         auto Count=Graph.RegisterExternalBuffer(State->FindPooled_RenderThread(Out.IndexCount));
-                        Mesh->Publish(Graph,Out,Position,Normal,Index,Count);
+                        Mesh->Publish(Graph,Out,Position,Normal,Index,Count,State->GetBufferOffset_RenderThread(Out.IndexCount));
                         Graph.Execute();
                     }
                 });

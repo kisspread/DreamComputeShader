@@ -54,7 +54,7 @@ bool FDreamTriangleMeshBuffers::Matches(const FDreamTriangleMeshOutputDecl& O) c
 }
 
 void FDreamTriangleMeshBuffers::Publish(FRDGBuilder& Graph, const FDreamTriangleMeshOutputDecl& O,
-    FRDGBufferRef InPositions, FRDGBufferRef InNormals, FRDGBufferRef InIndices, FRDGBufferRef InCount)
+    FRDGBufferRef InPositions, FRDGBufferRef InNormals, FRDGBufferRef InIndices, FRDGBufferRef InCount, uint32 CountOffset)
 {
     auto PositionsRDG=Graph.RegisterExternalBuffer(Positions);
     auto TangentsRDG=Graph.RegisterExternalBuffer(Tangents);
@@ -64,7 +64,7 @@ void FDreamTriangleMeshBuffers::Publish(FRDGBuilder& Graph, const FDreamTriangle
     auto* P=Graph.AllocParameters<FDreamPackTrianglesCS::FParameters>();
     P->VertexCapacity=VertexCapacity; P->IndexCapacity=IndexCapacity;
     P->SourcePositions=Graph.CreateSRV(InPositions); P->SourceNormals=Graph.CreateSRV(InNormals);
-    P->SourceIndices=Graph.CreateSRV(InIndices); P->SourceCount=Graph.CreateSRV(InCount);
+    P->SourceIndices=Graph.CreateSRV(InIndices); P->SourceCount=Graph.CreateSRV(FRDGBufferSRVDesc(InCount,CountOffset,1));
     P->DrawPositions=Graph.CreateUAV(FRDGBufferUAVDesc(PositionsRDG,PF_R32_FLOAT));
     P->DrawTangents=Graph.CreateUAV(FRDGBufferUAVDesc(TangentsRDG,PF_R32_UINT));
     P->DrawUVs=Graph.CreateUAV(FRDGBufferUAVDesc(UVsRDG,PF_G32R32F));

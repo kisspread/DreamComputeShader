@@ -1,6 +1,7 @@
 #include "DreamInstanceComponent.h"
 
 #include "DreamPipelineGPU.h"
+#include "Scene/DreamSceneHistory.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GlobalShader.h"
@@ -28,11 +29,18 @@ public:
         SHADER_PARAMETER(uint32, DirtyStart)
         SHADER_PARAMETER(uint32, DirtyStop)
         SHADER_PARAMETER(uint32, InitializeAllSlots)
+        SHADER_PARAMETER(uint32, HistoryBase)
+        SHADER_PARAMETER(uint32, ResetHistory)
         SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, LiveCount)
         SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, PriorCount)
         SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, WriteRanges)
         SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, GroupArgs)
     END_SHADER_PARAMETER_STRUCT()
+    static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& P, FShaderCompilerEnvironment& Env)
+    {
+        FGlobalShader::ModifyCompilationEnvironment(P, Env);
+        Env.SetDefine(TEXT("DCS_PAGED_HISTORY"), 1);
+    }
     static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P)
     {
         return UseGPUScene(P.Platform) && IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM5);
@@ -70,11 +78,65 @@ public:
 IMPLEMENT_GLOBAL_SHADER(FDreamWriteSceneCS, "/DreamCompute/Private/WriteInstanceScene.usf", "WriteScene", SF_Compute);
 }
 
-struct FDreamSceneOutputHistory
+TSharedRef<FDreamSceneOutputHistory, ESPMode::ThreadSafe> FDreamPipelineRenderState::AcquireHistory_GameThread()
 {
-    TRefCountPtr<FRDGPooledBuffer> Count;
-    TAtomic<bool> bRetry{false};
-};
+    check(IsInGameThread());
+    auto Lease = MakeShared<FDreamSceneOutputHistory, ESPMode::ThreadSafe>();
+    HistoryPages.RemoveAllSwap([](const auto& Page) { return !Page.IsValid(); });
+    int32 Slot = 0;
+    for (auto& WeakPage : HistoryPages)
+    {
+        auto Page = WeakPage.Pin();
+        if (!Page) continue;
+        Slot = Page->Owners.IndexOfByPredicate([](const auto& Owner) { return !Owner.IsValid(); });
+        if (Slot == INDEX_NONE) Slot = Page->Owners.Num();
+        if (uint32(Slot) >= FDreamSceneHistoryPage::Slots) continue;
+        Lease->Page = Page;
+        break;
+    }
+    if (!Lease->Page)
+    {
+        Lease->Page = MakeShared<FDreamSceneHistoryPage, ESPMode::ThreadSafe>();
+        HistoryPages.Add(Lease->Page);
+        Slot = 0;
+    }
+    if (Slot == Lease->Page->Owners.Num()) Lease->Page->Owners.AddDefaulted();
+    Lease->Page->Owners[Slot] = Lease;
+    Lease->Base = Slot * FDreamSceneHistoryPage::Words;
+    return Lease;
+}
+
+FRDGBufferRef FDreamSceneOutputHistory::Register(FRDGBuilder& Graph)
+{
+    if (Page->Buffer) return Graph.RegisterExternalBuffer(Page->Buffer);
+    auto* Buffer = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(uint32),
+        FDreamSceneHistoryPage::Words * FDreamSceneHistoryPage::Slots), TEXT("Dream.SceneWriteHistory"));
+    Page->Buffer = Graph.ConvertToExternalBuffer(Buffer);
+    return Buffer;
+}
+
+void FDreamSceneOutputHistory::Prepare(FRDGBuilder& Graph, FRDGBufferSRVRef LiveCount, uint32 Capacity, uint32 MaxRows,
+    uint32 First, uint32 Stop, bool bNewProxy, FRDGBufferRef& Ranges, FRDGBufferRef& Args)
+{
+    FRDGBufferRef Previous = Register(Graph);
+    Ranges = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, 5), TEXT("Dream.InstanceWriteRanges"));
+    Args = Graph.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc(3), TEXT("Dream.InstanceGroups"));
+    auto* Plan = Graph.AllocParameters<FDreamPrepareSceneWriteCS::FParameters>();
+    Plan->Capacity = Capacity;
+    Plan->MaxSourceRows = MaxRows;
+    Plan->DirtyStart = First;
+    Plan->DirtyStop = Stop;
+    Plan->InitializeAllSlots = bNewProxy ? 1u : 0u;
+    Plan->HistoryBase = Base;
+    Plan->ResetHistory = bInitialized ? 0u : 1u;
+    bInitialized = true;
+    Plan->LiveCount = LiveCount;
+    Plan->PriorCount = Graph.CreateUAV(Previous);
+    Plan->WriteRanges = Graph.CreateUAV(Ranges);
+    Plan->GroupArgs = Graph.CreateUAV(Args, PF_R32_UINT);
+    const TShaderMapRef<FDreamPrepareSceneWriteCS> Prepare(GetGlobalShaderMap(GMaxRHIFeatureLevel));
+    FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Dream.PrepareInstanceWrite"), Prepare, Plan, FIntVector(1,1,1));
+}
 
 UDreamInstanceComponent::UDreamInstanceComponent()
 {
@@ -104,7 +166,8 @@ void UDreamInstanceComponent::SetInstanceSource(TSharedPtr<FDreamPipelineRenderS
 
     if (bSizeChanged || bSourceChanged || !History)
     {
-        History = MakeShared<FDreamSceneOutputHistory, ESPMode::ThreadSafe>();
+        History.Reset();
+        if (Source && Slots > 0) History = Source->AcquireHistory_GameThread();
         bRefreshProxy.Store(true);
         RefreshInstances();
     }
@@ -217,28 +280,10 @@ void UDreamInstanceComponent::Publish(UWorld* World)
             FRDGBufferRef CountBuffer = bValid && Counts ? Graph.RegisterExternalBuffer(Counts)
                 : CreateStructuredBuffer(Graph, TEXT("Dream.FixedCount"), 4, 1, &MaxRows, sizeof(MaxRows));
 
-            FRDGBufferRef Previous;
-            if (Prev->Count) Previous = Graph.RegisterExternalBuffer(Prev->Count);
-            else
-            {
-                uint32 Zero[6] = {};
-                Previous = CreateStructuredBuffer(Graph, TEXT("Dream.SceneWriteHistory"), 4, UE_ARRAY_COUNT(Zero), Zero, sizeof(Zero));
-                Prev->Count = Graph.ConvertToExternalBuffer(Previous);
-            }
-            FRDGBufferRef Ranges = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, 5), TEXT("Dream.InstanceWriteRanges"));
-            FRDGBufferRef Args = Graph.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc(3), TEXT("Dream.InstanceGroups"));
-            auto* Plan = Graph.AllocParameters<FDreamPrepareSceneWriteCS::FParameters>();
-            Plan->Capacity = Capacity;
-            Plan->MaxSourceRows = MaxRows;
-            Plan->DirtyStart = First;
-            Plan->DirtyStop = Stop;
-            Plan->InitializeAllSlots = bNewProxy ? 1u : 0u;
-            Plan->LiveCount = Graph.CreateSRV(CountBuffer);
-            Plan->PriorCount = Graph.CreateUAV(Previous);
-            Plan->WriteRanges = Graph.CreateUAV(Ranges);
-            Plan->GroupArgs = Graph.CreateUAV(Args, PF_R32_UINT);
-            const TShaderMapRef<FDreamPrepareSceneWriteCS> Prepare(GetGlobalShaderMap(GMaxRHIFeatureLevel));
-            FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Dream.PrepareInstanceWrite"), Prepare, Plan, FIntVector(1,1,1));
+            FRDGBufferRef Ranges = nullptr, Args = nullptr;
+            Prev->Prepare(Graph, Graph.CreateSRV(FRDGBufferSRVDesc(CountBuffer,
+                bValid && Counts ? Data->GetBufferOffset_RenderThread(LiveName) : 0u, 1)),
+                Capacity, MaxRows, First, Stop, bNewProxy, Ranges, Args);
 
             auto* Write = Graph.AllocParameters<FDreamWriteSceneCS::FParameters>();
             Write->DreamPrimitiveId = Scene.PersistentPrimitiveId;
@@ -274,17 +319,17 @@ TArray<int32> UDreamInstanceComponent::InspectLastSceneWrite() const
     if (!History) return Result;
     ENQUEUE_RENDER_COMMAND(DreamInspectSceneWrite)([Last=History, &Result](FRHICommandListImmediate& Cmd)
     {
-        if (!Last->Count) return;
+        if (!Last->bInitialized) return;
         FRHIGPUBufferReadback Readback(TEXT("Dream.InspectSceneWrite"));
         FRDGBuilder Graph(Cmd);
-        FRDGBufferRef Buffer = Graph.RegisterExternalBuffer(Last->Count);
-        constexpr uint32 Bytes = 6u * sizeof(uint32);
+        FRDGBufferRef Buffer = Graph.RegisterExternalBuffer(Last->Page->Buffer);
+        const uint32 Bytes = (Last->Base + FDreamSceneHistoryPage::Words) * sizeof(uint32);
         AddEnqueueCopyPass(Graph, &Readback, Buffer, Bytes);
         Graph.Execute();
         Cmd.SubmitAndBlockUntilGPUIdle();
         if (const void* Raw = Readback.Lock(Bytes))
         {
-            Result.Append(static_cast<const int32*>(Raw), 6);
+            Result.Append(static_cast<const int32*>(Raw) + Last->Base, FDreamSceneHistoryPage::Words);
             Readback.Unlock();
         }
     });

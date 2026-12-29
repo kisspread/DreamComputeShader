@@ -622,6 +622,8 @@ bool FDreamGPUEventSnapshot::RunTest(const FString&)
 {
     FString Source = TEXT(R"DCS(pipeline EventQA {
         state Data : buffer<uint2>(capacity=8);
+        state OtherData : buffer<uint>(capacity=2);
+        state OtherCount : counter(of=OtherData);
         state N : counter(of=Data);
         param Requested:uint=0; param Tag:uint=0;
         hlslfun Size {threads=(1,1,1); param C:uint; write Num:counter; hlsl="""Num[0]=C;""";}

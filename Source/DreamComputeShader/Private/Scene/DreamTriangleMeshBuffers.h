@@ -16,5 +16,5 @@ struct FDreamTriangleMeshBuffers
     void Allocate(int32 Vertices, int32 IndexSlots);
     bool Matches(const FDreamTriangleMeshOutputDecl& Output) const;
     void Publish(FRDGBuilder& Graph, const FDreamTriangleMeshOutputDecl& Output,
-        FRDGBufferRef SourcePositions, FRDGBufferRef SourceNormals, FRDGBufferRef SourceIndices, FRDGBufferRef SourceCount);
+        FRDGBufferRef SourcePositions, FRDGBufferRef SourceNormals, FRDGBufferRef SourceIndices, FRDGBufferRef SourceCount, uint32 CountOffset = 0);
 };

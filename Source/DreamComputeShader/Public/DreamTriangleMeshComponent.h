@@ -6,7 +6,8 @@
 
 /** Copy on the game thread and capture by value for render commands. The state keeps source allocations alive.
  * On the render thread register State->FindPooled_RenderThread(Positions/Normals/Indices/IndexCount)
- * with an RDG graph to read the unconverted compute data. New pipeline allocations yield a new state. */
+ * with an RDG graph to read the unconverted compute data. For IndexCount use a one-element
+ * FRDGBufferSRVDesc with State->GetBufferOffset_RenderThread(IndexCount) as its byte offset. */
 struct DREAMCOMPUTESHADER_API FDreamTriangleMeshSource
 {
     TSharedPtr<FDreamPipelineRenderState,ESPMode::ThreadSafe> State;

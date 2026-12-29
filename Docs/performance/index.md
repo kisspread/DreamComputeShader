@@ -13,6 +13,14 @@ The timer places RHI timestamps around the tick batch when supported. cpuSubmitM
 
 A repeatable result needs multiple runs after warm-up. A timestamp is a debugging aid, not a promise for all PCs. The scope of an interval matters more than the number of decimal places.
 
+## Counter and scene history storage
+
+On D3D12 a pipeline instance packs its persistent counters into one structured buffer. Each shader binding still sees a single uint, including atomic operations and GetDimensions. A stage that reads and writes different counters uses a temporary copy for its reads to keep the SRV and UAV states separate. Temporary counters keep their original lifetime. Other RHIs keep separate counter allocations.
+
+An instance output owns a six-word history slot. Different components have different slots even when they render the same rows. A 64 KiB page holds 2,730 slots. When a slot is reused its first write starts a new history. The pages belong to one pipeline instance and are released when their last output and queued write are gone.
+
+Run the RHI preset and inspect the PackedStorage entry in index.json. It compares the D3D12 allocation requirements of four counters and 22 output histories with the same number of independent buffers held at once. The numbers cover these resources only. Heap reuse, outstanding GPU work, temporary resources and other editor allocations affect process-wide residency.
+
 ## Workload checklist
 
 - A stable source should trigger zero background reparses. ExternalFileWatch exercises an actual HLSL edit. SharedSource checks one build across 100 instances and rollback on failure.
