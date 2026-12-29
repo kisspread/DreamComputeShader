@@ -1,0 +1,48 @@
+// Fixed camera neighbourhood, terrain-local centimetres. All detail is
+// procedural. Terrain updates upload an immutable 512 x 512 (or smaller)
+// survey crop. Camera motion reuses that crop until the window needs moving.
+pipeline Meadow {
+    record MeadowSite {
+        float4 Place; float4 Bed;
+        uint4 Spec; uint2 Local;
+    }
+    input Header:buffer<uint4>(capacity=5);
+    input Terrain:buffer<uint4>(capacity=262144);
+    temp Jobs:buffer<MeadowSite>(capacity=68864);
+    temp Partial:buffer<uint2>(capacity=538);
+    temp Bases:buffer<uint2>(capacity=538);
+    state Positions:buffer<float4>(capacity=1441792);
+    state Normals:buffer<float4>(capacity=1441792);
+    state Indices:buffer<uint>(capacity=1966080);
+    state IndexCount:counter(of=Indices);
+
+    hlslfun Seed {
+        read Setup:buffer<uint4>; read Cells:buffer<uint4>;
+        write Work:buffer<MeadowSite>; write Totals:buffer<uint2>;
+        source=file("Meadow.hlsl"); entry=Sow;
+    }
+    hlslfun Prefix {
+        read Counts:buffer<uint2>; write Offsets:buffer<uint2>; write Used:counter;
+        source=file("Meadow.hlsl"); entry=CountMeadow;
+    }
+    hlslfun Shape {
+        read Setup:buffer<uint4>; read Cells:buffer<uint4>;
+        read Sites:buffer<MeadowSite>; read Starts:buffer<uint2>;
+        write P:buffer<float4>; write N:buffer<float4>; write Faces:buffer<uint>;
+        source=file("Meadow.hlsl"); entry=Bend;
+    }
+    on init {
+        pass Scatter {
+            run=Seed; over=elements(Jobs);
+            Setup=Header; Cells=Terrain; Work=Jobs; Totals=Partial;
+        }
+        pass Compact {
+            run=Prefix; over=one; Counts=Partial; Offsets=Bases; Used=IndexCount;
+        }
+        pass Weave {
+            run=Shape; over=elements(Jobs);
+            Setup=Header; Cells=Terrain; Sites=Jobs; Starts=Bases; P=Positions; N=Normals; Faces=Indices;
+        }
+    }
+    output Cover=triangle_mesh(MeadowMaterial,Positions,Normals,Indices,IndexCount);
+}

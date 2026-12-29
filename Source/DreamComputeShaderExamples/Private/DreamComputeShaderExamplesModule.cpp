@@ -11,6 +11,9 @@ namespace DreamRiverBanks { void Register(); void Unregister(); }
 #if WITH_DREAM_MAP_ROADS
 namespace DreamRoadMesh { void Register(); void Unregister(); }
 #endif
+#if WITH_DREAM_LAND_COVER
+namespace DreamMeadow { void Register(); void Unregister(); }
+#endif
 
 #if WITH_EDITOR
 #include "DreamMedievalTown.h"
@@ -256,6 +259,9 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
 #if WITH_DREAM_MAP_ROADS
         DreamRoadMesh::Register();
 #endif
+#if WITH_DREAM_LAND_COVER
+        DreamMeadow::Register();
+#endif
         IModularFeatures::Get().RegisterModularFeature(Feature(), this);
 #if !UE_BUILD_SHIPPING
         DreamComputePackage::Register();
@@ -270,6 +276,9 @@ class FDreamComputeShaderExamplesModule : public IModuleInterface, public IDream
     }
     void ShutdownModule() override
     {
+#if WITH_DREAM_LAND_COVER
+        DreamMeadow::Unregister();
+#endif
 #if WITH_DREAM_MAP_ROADS
         DreamRoadMesh::Unregister();
 #endif

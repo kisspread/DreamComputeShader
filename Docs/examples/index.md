@@ -25,6 +25,8 @@ The companion [Waterworks](../integration/index.md) level depends on other proje
 
 ## Authoring and testing
 
+When built alongside the optional DreamGeology land-cover SDK, DreamComputeShaderExamples provides [Meadow](Meadow.md). It places grasses, fronds, flowers and loose stones directly on the triangles of an editable highland. The GPU emits a compact indexed mesh. Editor and game views share the same terrain-local seeds.
+
 The optional DreamGeology road SDK enables [RoadMesh](../../DreamSource/Compute/RoadMesh.dcomp). It turns road sections and quadratic junction patches into indexed GPU geometry, clips pavement against terrain triangles and profiles curved kerbs. The map owns the editable graph and collision. See [inputs and verification](../zh-CN/examples/RoadMesh.md).
 
 The same map river can also host [RiverBanks](../../DreamSource/Compute/RiverBanks.dcomp). With the DreamGeology river SDK, DreamComputeShaderExamples registers a shoreline provider for gravel, reeds, sedges, willows and generated outcrops. Each `init` samples the two wet edges and exclusion masks, lays out four GPU instance streams, then computes a compact indexed rock mesh. Painted stones share their centres and radii with the channel obstacles. See [host data and validation](../zh-CN/examples/RiverBanks.md).

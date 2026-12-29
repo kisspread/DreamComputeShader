@@ -22,6 +22,14 @@ public class DreamComputeShaderExamples : ModuleRules
             if (!HasRiverAPI) PrivateIncludePaths.Add(RiverSDK);
             ExternalDependencies.Add(RoadHeader);
         }
+        string CoverHeader = System.IO.Path.Combine(RiverSDK, "DreamLandCover.h");
+        bool HasCoverAPI = System.IO.File.Exists(CoverHeader);
+        PrivateDefinitions.Add("WITH_DREAM_LAND_COVER=" + (HasCoverAPI ? "1" : "0"));
+        if (HasCoverAPI)
+        {
+            if (!HasRiverAPI && !HasRoadAPI) PrivateIncludePaths.Add(RiverSDK);
+            ExternalDependencies.Add(CoverHeader);
+        }
         string WorkshopSdk = System.IO.Path.GetFullPath(System.IO.Path.Combine(PluginDirectory, "..", "DreamWorkshop", "SDK"));
         bool HasWorkshop = Target.bBuildEditor && System.IO.File.Exists(System.IO.Path.Combine(WorkshopSdk, "DreamWorkshopLegacyAdapter.h"));
         PrivateDefinitions.Add("WITH_DREAM_WORKSHOP=" + (HasWorkshop ? "1" : "0"));

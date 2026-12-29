@@ -16,7 +16,7 @@ bool FDreamBundledPipelines::RunTest(const FString&)
     // Limit the check to shipped presets. Local drafts under DreamSource/Compute are not test inputs.
     const TCHAR* Presets[] = {
         TEXT("ArchWorkshop"), TEXT("Crowd"), TEXT("FishSchool"), TEXT("Ground"), TEXT("GuidedReach"),
-        TEXT("MedievalTown"), TEXT("PlanterWorks"), TEXT("RiverBanks"), TEXT("RoadMesh"), TEXT("ShallowBasin"), TEXT("SplineStairs"),
+        TEXT("Meadow"), TEXT("MedievalTown"), TEXT("PlanterWorks"), TEXT("RiverBanks"), TEXT("RoadMesh"), TEXT("ShallowBasin"), TEXT("SplineStairs"),
         TEXT("Villagers"), TEXT("Watershed"), TEXT("WindCloth"), TEXT("CloudSurfing/CloudSurfing"),
         TEXT("TorchFlow/TorchFlow"), TEXT("FireRing/FireRing"), TEXT("Cistern/Cistern"),
         TEXT("Logistics/Logistics"), TEXT("Tide/Tide"), TEXT("Reclaim/Impact"), TEXT("Basics/Hello"), TEXT("Basics/Ripple"), TEXT("Basics/Mark")

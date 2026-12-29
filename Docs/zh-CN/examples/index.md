@@ -21,6 +21,10 @@
 | `/DreamComputeShader/Examples/PipelineLab/L_ArchWorkshop` | [拱墙管线](../../../DreamSource/Compute/ArchWorkshop.dcomp) · [网格接法与验证](../../../Docs/zh-CN/examples/ArchWorkshop.md) | 按 O 开关石墙拱洞，用左右键移动洞口，从背面看穿墙体。B 让墙身弯曲，V 直接从当前几何测量表面积与体积。 |
 | /DreamComputeShader/Examples/PipelineLab/L_Tide | [Tide.dcomp](../../../DreamSource/Compute/Tide/Tide.dcomp) · [水槽与白水](Tide.md) | 稀疏压力求解与白水粒子，F 切换可见性。 |
 
+### 工坊草甸
+
+在工坊的自然地形上靠近草坡，观察草根、风摆和岸边碎石。切换割草、清除和季节，检查编辑器与游戏近景。[草层接口和验证](Meadow.md) · [计算管线](../../../DreamSource/Compute/Meadow.dcomp)
+
 ### 工坊河岸
 
 在梦境工坊绘制地图河流，观察两岸碎石、芦苇、草丛和矮柳的分布。主石和岸上岩体由 GPU 生成索引网格。[河岸数据和验证](RiverBanks.md) · [计算管线](../../../DreamSource/Compute/RiverBanks.dcomp)
