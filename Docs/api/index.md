@@ -23,11 +23,11 @@ bool CreatePair(FDreamPipelineGPU& Left, FDreamPipelineGPU& Right, FString& Erro
 }
 ```
 
-Multiple owners can also call LoadSharedFile with the same source identifier and batch size. Only compiled code is shared. A native caller explicitly reacquires a changed source, and level actors already handle this automatically in the editor.
+Multiple owners can also call LoadSharedFile with the same source identifier and batch size. Owners reuse compiled code and keep independent state, even when their counters occupy different ranges of one GPU allocation. A native caller explicitly reacquires a changed source, and level actors already handle this automatically in the editor.
 
 Keep Left and Right on the owner. At index 64 they contain 128 and 192 respectively. Updating one leaves the other unchanged. For CPU-only validation use `DreamCompute::CheckFile` with [FDiagnostic](../../Source/DreamComputeShader/Public/DreamComputeDiagnostics.h). For integration with a specific event choose an invocation trigger matching the source and bind the required parameters.
 
-For a counter on the render thread, use `FindSRV_RenderThread(Name)` to get a single-element view. `FindPooled_RenderThread` and `FindBuffer_RenderThread` return the backing allocation, which can contain other counters. Use the logical offset for RDG reads and buffer copies, including a triangle mesh's IndexCount.
+For a counter on the render thread, use `FindSRV_RenderThread(Name)` to get a single-element view. `FindPooled_RenderThread` and `FindBuffer_RenderThread` return the backing allocation, which can contain counters from other instances. Retain the owning render state through the queued use. A raw buffer reference by itself does not reserve its subrange. Never clear the entire allocation or use its pointer alone as a counter identity. Use the logical offset for RDG reads and buffer copies, including a triangle mesh's IndexCount.
 
 ```cpp
 auto* Buffer = Graph.RegisterExternalBuffer(State->FindPooled_RenderThread(Name));

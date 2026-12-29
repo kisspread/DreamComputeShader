@@ -2,43 +2,12 @@
 #include "DreamPipelineGPU.h"
 #include "Scene/DreamSceneHistory.h"
 #include "Scene/DreamTriangleMeshBuffers.h"
-#pragma push_macro("FindResource")
-#include "ID3D12DynamicRHI.h"
-#pragma pop_macro("FindResource")
+#include "Tests/DreamCostUtils.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/AutomationTest.h"
 #include "RenderGraphUtils.h"
 #include "RenderingThread.h"
 #include "RHIGPUReadback.h"
-
-namespace DreamCost
-{
-// Distinct placed address ranges, not a sum of per-pass allocation requests.
-struct FFootprint
-{
-    TMap<uint64,uint64> Sizes;
-    void Record(FRHIBuffer* Buffer)
-    {
-        auto* RHI=GetID3D12DynamicRHI();
-        auto* Native=RHI->RHIGetResource(Buffer);
-        auto* Device=RHI->RHIGetDevice(RHI->RHIGetResourceDeviceIndex(Buffer));
-        const auto Desc=Native->GetDesc();
-        Sizes.Add(Native->GetGPUVirtualAddress(),Device->GetResourceAllocationInfo(0,1,&Desc).SizeInBytes);
-    }
-    uint64 Bytes() const
-    {
-        uint64 Total=0;
-        for (const auto& Pair:Sizes) Total+=Pair.Value;
-        return Total;
-    }
-};
-
-void Stamp(FRDGBuilder& Graph,FRenderQueryRHIRef Query)
-{
-    Graph.AddPass(RDG_EVENT_NAME("Dcs.CostStamp"),ERDGPassFlags::None,
-        [Query](FRHICommandList& Cmd){ Cmd.EndRenderQuery(Query); });
-}
-}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamIndirectCosts,"DreamComputeShader.Indirect.Costs",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::PerfFilter | EAutomationTestFlags::NonNullRHI)
@@ -141,9 +110,19 @@ bool FDreamIndirectCosts::RunTest(const FString&)
         FRHIGPUBufferReadback DrawRead(TEXT("Dcs.TestDrawArgs"));
         FRHIGPUBufferReadback HistoryRead(TEXT("Dcs.TestSceneArgs"));
         auto* Arguments=Graph.RegisterExternalBuffer(First->Arguments);
-        AddEnqueueCopyPass(Graph,&DrawRead,Arguments,64);
-        const uint32 Bytes=Outputs.Last()->DispatchOffset()+12;
-        AddEnqueueCopyPass(Graph,&HistoryRead,Outputs[0]->Register(Graph),Bytes);
+        auto* DrawWords=Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4,2),TEXT("Dcs.DrawWords"));
+        AddCopyBufferPass(Graph,DrawWords,0,Arguments,First->ArgumentOffset,4);
+        AddCopyBufferPass(Graph,DrawWords,4,Arguments,Second->ArgumentOffset,4);
+        AddEnqueueCopyPass(Graph,&DrawRead,DrawWords,8);
+        const uint32 Bytes=Outputs.Num()*8;
+        auto* HistoryWords=Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4,Bytes/4),TEXT("Dcs.HistoryWords"));
+        for (int32 N=0;N<Outputs.Num();++N)
+        {
+            auto* Page=Outputs[N]->Register(Graph);
+            AddCopyBufferPass(Graph,HistoryWords,N*8,Page,Outputs[N]->Base*4,4);
+            AddCopyBufferPass(Graph,HistoryWords,N*8+4,Page,Outputs[N]->DispatchOffset(),4);
+        }
+        AddEnqueueCopyPass(Graph,&HistoryRead,HistoryWords,Bytes);
         Graph.Execute();
         Cmd.SubmitAndBlockUntilGPUIdle();
         DreamCost::FFootprint Aligned;
@@ -151,19 +130,15 @@ bool FDreamIndirectCosts::RunTest(const FString&)
         Aligned.Record(Second->Tangents->GetRHI());
         Aligned.Record(First->Arguments->GetRHI());
         AlignedBytes=Aligned.Bytes();
-        if (const auto* Raw=static_cast<const uint32*>(DrawRead.Lock(64)))
+        if (const auto* Raw=static_cast<const uint32*>(DrawRead.Lock(8)))
         {
-            DrawCounts[0]=Raw[First->ArgumentOffset/4];
-            DrawCounts[1]=Raw[Second->ArgumentOffset/4];
+            DrawCounts[0]=Raw[0];
+            DrawCounts[1]=Raw[1];
             DrawRead.Unlock();
         }
         if (const auto* Raw=static_cast<const uint32*>(HistoryRead.Lock(Bytes)))
         {
-            for (const auto& Lease:Outputs)
-            {
-                Records.Add(Raw[Lease->Base]);
-                Records.Add(Raw[Lease->DispatchOffset()/4]);
-            }
+            Records.Append(Raw,Bytes/4);
             HistoryRead.Unlock();
         }
     });

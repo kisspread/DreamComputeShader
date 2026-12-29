@@ -148,14 +148,7 @@ TArray<int32> UDreamTriangleMeshComponent::InspectDrawArgs() const
         FRDGBuilder Graph(Cmd);
         auto Buffer=Graph.RegisterExternalBuffer(Mesh->Arguments);
         constexpr uint32 Bytes=sizeof(FRHIDrawIndexedIndirectParameters);
-        // Read back only the command, even if it lives after millions of tangents.
-        if (Mesh->ArgumentOffset)
-        {
-            auto* Slice=Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4,5),TEXT("Dream.InspectCommand"));
-            AddCopyBufferPass(Graph,Slice,0,Buffer,Mesh->ArgumentOffset,Bytes);
-            AddEnqueueCopyPass(Graph,&Readback,Slice,Bytes);
-        }
-        else AddEnqueueCopyPass(Graph,&Readback,Buffer,Bytes);
+        DreamGraph::ReadSlice(Graph, Readback, Buffer, Mesh->ArgumentOffset, Bytes);
         Graph.SetBufferAccessFinal(Buffer,Mesh->ArgumentAccess());
         Graph.Execute();Cmd.SubmitAndBlockUntilGPUIdle();
         if (const void* Raw=Readback.Lock(Bytes))

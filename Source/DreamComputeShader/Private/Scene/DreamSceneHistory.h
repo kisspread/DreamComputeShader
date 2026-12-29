@@ -1,25 +1,21 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RenderGraphResources.h"
-
-struct FDreamSceneOutputHistory;
+#include "Runtime/DreamDataPages.h"
 
 // Slots are leased by component, not by source name: multiple outputs can share
 // the same rows. Queued scene delegates keep their lease until the write is retired.
-struct FDreamSceneHistoryPage
+struct FDreamSceneHistoryPage : FDreamDataPage
 {
     static constexpr uint32 Words = 6;
     // First the six-word records, then one aligned dispatch triplet per lease.
     static constexpr uint32 DispatchWords = 4;
-    static constexpr uint32 Slots = (64 * 1024) / ((Words + DispatchWords) * sizeof(uint32));
-    TArray<TWeakPtr<FDreamSceneOutputHistory, ESPMode::ThreadSafe>> Owners; // Game thread
-    TRefCountPtr<FRDGPooledBuffer> Buffer; // Render thread
+    static constexpr uint32 Stride = (Words + DispatchWords) * sizeof(uint32);
+    static constexpr uint32 Slots = Bytes / Stride;
 };
 
-struct FDreamSceneOutputHistory
+struct FDreamSceneOutputHistory : TDreamPageLease<FDreamSceneHistoryPage>
 {
-    TSharedPtr<FDreamSceneHistoryPage, ESPMode::ThreadSafe> Page;
     uint32 Base = 0;
     bool bInitialized = false; // Render thread
     TAtomic<bool> bRetry{false};

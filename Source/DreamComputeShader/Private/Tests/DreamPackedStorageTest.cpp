@@ -112,7 +112,10 @@ bool FDreamPackedStorageTest::RunTest(const FString&)
             }
             FRHIGPUBufferReadback Readback(TEXT("Dcs.TestHistory"));
             const uint32 Words = Outputs.Num()*FDreamSceneHistoryPage::Words;
-            AddEnqueueCopyPass(Graph,&Readback,Outputs[0]->Register(Graph),Words*4);
+            auto* Rows = Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4,Words),TEXT("Dcs.TestRows"));
+            for (int32 I=0; I<Outputs.Num(); ++I)
+                AddCopyBufferPass(Graph,Rows,I*24,Outputs[I]->Register(Graph),Outputs[I]->Base*4,24);
+            AddEnqueueCopyPass(Graph,&Readback,Rows,Words*4);
             Graph.Execute();
             Cmd.SubmitAndBlockUntilGPUIdle();
             if (const auto* Data = static_cast<const uint32*>(Readback.Lock(Words*4)))
@@ -152,9 +155,10 @@ bool FDreamPackedStorageTest::RunTest(const FString&)
     AddInfo(FString::Printf(TEXT("D3D12 allocation bytes: counters %llu -> %llu; history %llu -> %llu"),
         Sizes.OldCounters,Sizes.NewCounters,Sizes.OldHistory,Sizes.NewHistory));
     // Release one slot and replace it. Its previous publish number must not leak.
+    const uint32 OldBase=Outputs[7]->Base;
     Outputs.RemoveAt(7);
     Outputs.Insert(State->AcquireHistory_GameThread(),7);
-    TestEqual(TEXT("Recycled slot"),Outputs[7]->Base,42u);
+    TestEqual(TEXT("Recycled slot"),Outputs[7]->Base,OldBase);
     Publish();
     if (!TestEqual(TEXT("Readback words"),History.Num(),132)) return false;
     for (int32 I=0; I<Outputs.Num(); ++I)

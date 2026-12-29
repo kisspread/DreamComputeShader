@@ -1,5 +1,6 @@
 #include "DreamPipelineGPU.h"
 #include "DreamComputeCache.h"
+#include "Runtime/DreamDataPages.h"
 #include "Scene/DreamTriangleMeshBuffers.h"
 
 #include "Backends/DreamComputeBackend.h"
@@ -188,16 +189,57 @@ struct FDreamCompiledGraph
     int32 PersistentCounterCount = 0;
 };
 
+struct FDreamCounterPage : FDreamDataPage {};
+
 struct FDreamGraphStorage
 {
     // Keep names stable through compatible reloads (declaration order is not part of LayoutHash).
-    TRefCountPtr<FRDGPooledBuffer> CounterPage;
+    TDreamPageLease<FDreamCounterPage> Counters;
+    uint32 CounterBase = 0;
     TMap<FName, uint32> CounterOffsets;
     TMap<FName, FUnorderedAccessViewRHIRef> CounterViews;
     TMap<FName, TRefCountPtr<FRDGPooledBuffer>> Buffers;
     TMap<FName, TRefCountPtr<IPooledRenderTarget>> Textures;
     TMap<FName, TSharedPtr<FDreamTriangleMeshBuffers, ESPMode::ThreadSafe>> Meshes;
-    TArray<TWeakPtr<FDreamDrawPage, ESPMode::ThreadSafe>> DrawPages;
+
+    FRDGBufferRef RegisterCounters(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph, const FDreamCompiledGraph& Program)
+    {
+        if (Counters.Page) return Graph.RegisterExternalBuffer(Counters.Page->Buffer);
+
+        // Size classes keep every instance contiguous, including the singleton case.
+        // Oversized instances have their own allocation. Temp counters stay invocation-local.
+        const uint32 Bytes = Program.PersistentCounterCount * sizeof(uint32);
+        const uint32 Stride = Bytes > FDreamDataPage::Bytes ? Bytes : FMath::RoundUpToPowerOfTwo(Bytes);
+        CounterBase = Counters.Acquire(Stride) * Stride;
+        auto& Page = Counters.Page->Buffer;
+        const bool bNew = !Page;
+        if (bNew)
+            Page = AllocatePooledBuffer(FRDGBufferDesc::CreateStructuredDesc(4, FMath::Max(FDreamDataPage::Bytes, Stride) / 4),
+                TEXT("Dcs.Counters"), ERDGPooledBufferAlignment::None);
+
+        for (const auto& R : Program.Plan.Resources)
+        {
+            if (R.Kind != EDreamResourceKind::Counter || R.Life == EDreamResourceLife::Temp) continue;
+            const uint32 Offset = CounterBase + CounterOffsets.Num() * sizeof(uint32);
+            CounterOffsets.Add(R.Name, Offset);
+            Buffers.Add(R.Name, Page);
+            CounterViews.Add(R.Name, Cmd.CreateUnorderedAccessView(Page->GetRHI(),
+                FRHIViewDesc::CreateBufferUAV().SetType(FRHIViewDesc::EBufferType::Structured)
+                    .SetOffsetInBytes(Offset).SetNumElements(1)));
+        }
+        auto* Buffer = Graph.RegisterExternalBuffer(Page);
+        if (bNew)
+            AddClearUAVPass(Graph, Graph.CreateUAV(Buffer), 0u);
+        else if (Counters.bReused)
+        {
+            // A full-page clear here would erase unrelated pipelines.
+            TArray<uint32,TInlineAllocator<8>> Zeros;
+            Zeros.SetNumZeroed(Program.PersistentCounterCount);
+            auto* Src = CreateStructuredBuffer(Graph, TEXT("Dcs.ResetCounters"), 4, Zeros.Num(), Zeros.GetData(), Bytes);
+            AddCopyBufferPass(Graph, Buffer, CounterBase, Src, 0, Bytes);
+        }
+        return Buffer;
+    }
 };
 
 FDreamPipelineRenderState::FDreamPipelineRenderState() : Storage(MakeUnique<FDreamGraphStorage>())
@@ -212,7 +254,7 @@ TSharedPtr<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe> FDreamPipelineRenderSt
     if (!Mesh || Mesh->VertexCapacity!=VertexCapacity || Mesh->IndexCapacity!=IndexCapacity)
     {
         Mesh=MakeShared<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe>();
-        Mesh->Allocate(VertexCapacity,IndexCapacity,Mesh,Storage->DrawPages);
+        Mesh->Allocate(VertexCapacity,IndexCapacity);
     }
     return Mesh;
 }
@@ -597,7 +639,8 @@ struct FResources
     FRDGBufferSRVRef Read(FRDGBuilder& Graph, FName Name, FRDGBufferRef Snapshot = nullptr) const
     {
         if (const auto* Offset = Storage.CounterOffsets.Find(Name))
-            return Graph.CreateSRV(FRDGBufferSRVDesc(Snapshot ? Snapshot : Counters, *Offset, 1));
+            return Graph.CreateSRV(FRDGBufferSRVDesc(Snapshot ? Snapshot : Counters,
+                Snapshot ? *Offset - Storage.CounterBase : *Offset, 1));
         return Graph.CreateSRV(Buf.FindChecked(Name));
     }
     TMap<FName, FRDGTextureRef> Tex;
@@ -655,8 +698,9 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, FDispatchTable& Dispatc
         Stage.Reflection.SRVs.ContainsByPredicate([&](const auto& S)
         { return Resources.Storage.CounterOffsets.Contains(ReadName(S)); }))
     {
-        Snapshot = Graph.CreateBuffer(Resources.Counters->Desc, TEXT("Dcs.CounterSnapshot"));
-        AddCopyBufferPass(Graph, Snapshot, 0, Resources.Counters, 0, Resources.Counters->Desc.GetSize());
+        Snapshot = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Program.PersistentCounterCount),
+            TEXT("Dcs.CounterSnapshot"));
+        AddCopyBufferPass(Graph, Snapshot, 0, Resources.Counters, Resources.Storage.CounterBase, Snapshot->Desc.GetSize());
     }
     for (const auto& S : Stage.Reflection.SRVs)
     {
@@ -764,7 +808,7 @@ struct FDreamGraphEventRequest
     FDreamPipelineEventCallback OnReady;
     FName Buffer, Counter;
     int32 Limit = 0;
-    uint32 TransferBytes = 0, CountOffset = 0;
+    uint32 TransferBytes = 0;
     TUniquePtr<FRHIGPUBufferReadback> CountStaging, RecordsStaging;
     TAtomic<bool> bReady{false};
 
@@ -772,8 +816,8 @@ struct FDreamGraphEventRequest
     {
         CountStaging = MakeUnique<FRHIGPUBufferReadback>(TEXT("Dcs.EventCount"));
         RecordsStaging = MakeUnique<FRHIGPUBufferReadback>(TEXT("Dcs.EventRecords"));
-        CountOffset = Resources.Storage.CounterOffsets.FindRef(Counter);
-        AddEnqueueCopyPass(Graph, CountStaging.Get(), Resources.Buf.FindChecked(Counter), CountOffset + sizeof(uint32));
+        DreamGraph::ReadSlice(Graph, *CountStaging, Resources.Buf.FindChecked(Counter),
+                              Resources.Storage.CounterOffsets.FindRef(Counter), sizeof(uint32));
         AddEnqueueCopyPass(Graph, RecordsStaging.Get(), Resources.Buf.FindChecked(Buffer), TransferBytes);
     }
 
@@ -789,9 +833,9 @@ struct FDreamGraphEventRequest
         }
         if (!CountStaging->IsReady() || !RecordsStaging->IsReady())
             return;
-        if (const void* CountData = CountStaging->Lock(CountOffset + sizeof(uint32)))
+        if (const void* CountData = CountStaging->Lock(sizeof(uint32)))
         {
-            FMemory::Memcpy(&Result.AvailableCount, static_cast<const uint8*>(CountData) + CountOffset, sizeof(uint32));
+            FMemory::Memcpy(&Result.AvailableCount, CountData, sizeof(uint32));
             CountStaging->Unlock();
             Result.Count = int32(FMath::Min(Result.AvailableCount, uint32(Limit)));
             if (Result.Count > 0)
@@ -1073,30 +1117,8 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                     Item.Work.IsEmpty() ? TEXT("Upload") : *P->Plan.Passes[Item.Work[0].PassIndex].Trigger.ToString());
                 const auto& External = Item.External;
                 DreamGraph::FResources Resources(Storage);
-                // Temporary counters retain their per-invocation lifetime. A singleton has nothing to pack.
-                if (P->PersistentCounterCount > 1 && GDynamicRHI->GetInterfaceType() == ERHIInterfaceType::D3D12)
-                {
-                    if (!Storage.CounterPage)
-                    {
-                        auto& Page = Storage.CounterPage;
-                        Page = AllocatePooledBuffer(FRDGBufferDesc::CreateStructuredDesc(4, P->PersistentCounterCount),
-                            TEXT("Dcs.Counters"), ERDGPooledBufferAlignment::None);
-                        for (const auto& R : P->Plan.Resources)
-                        {
-                            if (R.Kind != EDreamResourceKind::Counter || R.Life == EDreamResourceLife::Temp) continue;
-                            const uint32 Offset = Storage.CounterOffsets.Num() * sizeof(uint32);
-                            Storage.CounterOffsets.Add(R.Name, Offset);
-                            Storage.Buffers.Add(R.Name, Page);
-                            Storage.CounterViews.Add(R.Name, Cmd.CreateUnorderedAccessView(Page->GetRHI(),
-                                FRHIViewDesc::CreateBufferUAV().SetType(FRHIViewDesc::EBufferType::Structured)
-                                    .SetOffsetInBytes(Offset).SetNumElements(1)));
-                        }
-                        Resources.Counters = Graph.RegisterExternalBuffer(Page);
-                        AddClearUAVPass(Graph, Graph.CreateUAV(Resources.Counters), 0u);
-                    }
-                    else
-                        Resources.Counters = Graph.RegisterExternalBuffer(Storage.CounterPage);
-                }
+                if (P->PersistentCounterCount && GDynamicRHI->GetInterfaceType() == ERHIInterfaceType::D3D12)
+                    Resources.Counters = Storage.RegisterCounters(Cmd, Graph, *P);
                 for (const auto& R : P->Plan.Resources)
                 {
                     const bool Persist = R.Life != EDreamResourceLife::Temp;
@@ -1196,7 +1218,8 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                         continue;
                     if (auto** Tex = Resources.Tex.Find(R.Name))
                         Graph.SetTextureAccessFinal(*Tex, ERHIAccess::SRVMask);
-                    else if (!Storage.CounterOffsets.FindRef(R.Name))
+                    else if (!Storage.CounterOffsets.Contains(R.Name) ||
+                             Storage.CounterOffsets.FindRef(R.Name) == Storage.CounterBase)
                         Graph.SetBufferAccessFinal(Resources.Buf.FindChecked(R.Name), ERHIAccess::SRVMask);
                 }
             }
@@ -1253,14 +1276,14 @@ bool FDreamPipelineGPU::SnapshotSync(FName Name, TArray<uint8>& OutBytes, FStrin
             FRDGBuilder Graph(Cmd);
             FRDGBufferRef Source = Graph.RegisterExternalBuffer(Pooled);
             const uint32 Offset = StateRef->GetBufferOffset_RenderThread(Name);
-            AddEnqueueCopyPass(Graph, &Download, Source, Size + Offset);
+            DreamGraph::ReadSlice(Graph, Download, Source, Offset, Size);
             Graph.SetBufferAccessFinal(Source, ERHIAccess::SRVMask);
             Graph.Execute();
             Cmd.SubmitAndBlockUntilGPUIdle();
-            if (const void* Data = Download.Lock(Size + Offset))
+            if (const void* Data = Download.Lock(Size))
             {
                 OutBytes.SetNumUninitialized(Size);
-                FMemory::Memcpy(OutBytes.GetData(), static_cast<const uint8*>(Data) + Offset, Size);
+                FMemory::Memcpy(OutBytes.GetData(), Data, Size);
                 Download.Unlock();
             }
         });

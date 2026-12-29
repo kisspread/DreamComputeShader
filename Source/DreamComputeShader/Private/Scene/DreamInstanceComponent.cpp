@@ -87,27 +87,7 @@ TSharedRef<FDreamSceneOutputHistory, ESPMode::ThreadSafe> FDreamPipelineRenderSt
 {
     check(IsInGameThread());
     auto Lease = MakeShared<FDreamSceneOutputHistory, ESPMode::ThreadSafe>();
-    HistoryPages.RemoveAllSwap([](const auto& Page) { return !Page.IsValid(); });
-    int32 Slot = 0;
-    for (auto& WeakPage : HistoryPages)
-    {
-        auto Page = WeakPage.Pin();
-        if (!Page) continue;
-        Slot = Page->Owners.IndexOfByPredicate([](const auto& Owner) { return !Owner.IsValid(); });
-        if (Slot == INDEX_NONE) Slot = Page->Owners.Num();
-        if (uint32(Slot) >= FDreamSceneHistoryPage::Slots) continue;
-        Lease->Page = Page;
-        break;
-    }
-    if (!Lease->Page)
-    {
-        Lease->Page = MakeShared<FDreamSceneHistoryPage, ESPMode::ThreadSafe>();
-        HistoryPages.Add(Lease->Page);
-        Slot = 0;
-    }
-    if (Slot == Lease->Page->Owners.Num()) Lease->Page->Owners.AddDefaulted();
-    Lease->Page->Owners[Slot] = Lease;
-    Lease->Base = Slot * FDreamSceneHistoryPage::Words;
+    Lease->Base = Lease->Acquire(FDreamSceneHistoryPage::Stride) * FDreamSceneHistoryPage::Words;
     return Lease;
 }
 
@@ -134,7 +114,7 @@ FRDGBufferRef FDreamSceneOutputHistory::Prepare(FRDGBuilder& Graph, FRDGBufferSR
     Plan->ResetHistory = bInitialized ? 0u : 1u;
     bInitialized = true;
     Plan->LiveCount = LiveCount;
-    Plan->PriorCount = Graph.CreateUAV(Previous, PF_R32_UINT);
+    Plan->PriorCount = DreamPageWriter(Graph, Previous, Base);
     Plan->DispatchBase = DispatchOffset() / sizeof(uint32);
     FDreamPrepareSceneWriteCS::FPermutationDomain Permutation;
     Permutation.Set<FDreamPrepareSceneWriteCS::FFixedCount>(LiveCount == nullptr);
@@ -270,6 +250,9 @@ void UDreamInstanceComponent::Publish(UWorld* World)
         [Data=Source, Prev=History, RowsName=InstanceName, LiveName=CountName, Capacity=uint32(Slots), First, Stop, bNewProxy]
         (FRDGBuilder& Graph, const FGPUSceneWriteDelegateParams& Scene)
         {
+            // Keep the counter and history leases until this graph has submitted both passes.
+            Graph.AllocObject<decltype(Prev)>(Prev);
+            Graph.AllocObject<decltype(Data)>(Data);
             const TRefCountPtr<FRDGPooledBuffer> Rows = Data->FindPooled_RenderThread(RowsName);
             TRefCountPtr<FRDGPooledBuffer> Counts;
             if (!LiveName.IsNone()) Counts = Data->FindPooled_RenderThread(LiveName);
@@ -326,13 +309,13 @@ TArray<int32> UDreamInstanceComponent::InspectLastSceneWrite() const
         FRHIGPUBufferReadback Readback(TEXT("Dream.InspectSceneWrite"));
         FRDGBuilder Graph(Cmd);
         FRDGBufferRef Buffer = Graph.RegisterExternalBuffer(Last->Page->Buffer);
-        const uint32 Bytes = (Last->Base + FDreamSceneHistoryPage::Words) * sizeof(uint32);
-        AddEnqueueCopyPass(Graph, &Readback, Buffer, Bytes);
+        constexpr uint32 Bytes = FDreamSceneHistoryPage::Words * sizeof(uint32);
+        DreamGraph::ReadSlice(Graph, Readback, Buffer, Last->Base * sizeof(uint32), Bytes);
         Graph.Execute();
         Cmd.SubmitAndBlockUntilGPUIdle();
         if (const void* Raw = Readback.Lock(Bytes))
         {
-            Result.Append(static_cast<const int32*>(Raw) + Last->Base, FDreamSceneHistoryPage::Words);
+            Result.Append(static_cast<const int32*>(Raw), FDreamSceneHistoryPage::Words);
             Readback.Unlock();
         }
     });

@@ -35,9 +35,7 @@ public:
 IMPLEMENT_GLOBAL_SHADER(FDreamPackTrianglesCS,"/DreamCompute/Private/PackTriangles.usf","Main",SF_Compute);
 }
 
-void FDreamTriangleMeshBuffers::Allocate(int32 Vertices,int32 IndexSlots,
-    const TSharedPtr<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe>& Owner,
-    TArray<TWeakPtr<FDreamDrawPage,ESPMode::ThreadSafe>>& Pages)
+void FDreamTriangleMeshBuffers::Allocate(int32 Vertices,int32 IndexSlots)
 {
     check(IsInRenderingThread());
     VertexCapacity=Vertices; IndexCapacity=IndexSlots;
@@ -62,29 +60,11 @@ void FDreamTriangleMeshBuffers::Allocate(int32 Vertices,int32 IndexSlots,
         ArgumentOffset=End;
         return;
     }
-    Pages.RemoveAllSwap([](const auto& Weak){return !Weak.IsValid();});
-    int32 Slot=0;
-    for (auto& Weak:Pages)
-    {
-        auto Candidate=Weak.Pin();
-        if (!Candidate) continue;
-        Slot=Candidate->Owners.IndexOfByPredicate([](const auto& Lease){return !Lease.IsValid();});
-        if (Slot==INDEX_NONE) Slot=Candidate->Owners.Num();
-        if (uint32(Slot)>=FDreamDrawPage::Slots) continue;
-        Page=Candidate;
-        break;
-    }
-    if (!Page)
-    {
-        Page=MakeShared<FDreamDrawPage,ESPMode::ThreadSafe>();
-        Page->Buffer=AllocatePooledBuffer(FRDGBufferDesc::CreateIndirectDesc(65536u/4),TEXT("Dream.Mesh.DrawIndexedArguments"));
-        Pages.Add(Page);
-        Slot=0;
-    }
-    if (Slot==Page->Owners.Num()) Page->Owners.AddDefaulted();
-    Page->Owners[Slot]=Owner;
-    Arguments=Page->Buffer;
-    ArgumentOffset=Slot*FDreamDrawPage::Stride;
+    ArgumentOffset = Acquire(FDreamDrawPage::Stride) * FDreamDrawPage::Stride;
+    if (!Page->Buffer)
+        Page->Buffer = AllocatePooledBuffer(FRDGBufferDesc::CreateIndirectDesc(FDreamDrawPage::Bytes / sizeof(uint32)),
+            TEXT("Dream.Mesh.DrawIndexedArguments"));
+    Arguments = Page->Buffer;
 }
 
 bool FDreamTriangleMeshBuffers::Matches(const FDreamTriangleMeshOutputDecl& O) const
@@ -109,7 +89,7 @@ void FDreamTriangleMeshBuffers::Publish(FRDGBuilder& Graph, const FDreamTriangle
     P->DrawUVs=Graph.CreateUAV(FRDGBufferUAVDesc(UVsRDG,PF_G32R32F));
     P->DrawIndices=Graph.CreateUAV(FRDGBufferUAVDesc(IndicesRDG,PF_R32_UINT));
     P->DrawBase=ArgumentOffset/4;
-    if (Page) P->DrawArguments=Graph.CreateUAV(FRDGBufferUAVDesc(ArgsRDG,PF_R32_UINT));
+    if (Page) P->DrawArguments=DreamPageWriter(Graph, ArgsRDG, ArgumentOffset);
     FDreamPackTrianglesCS::FPermutationDomain Variant;
     Variant.Set<FDreamPackTrianglesCS::FInlineArgs>(!Page);
     // Wrapped dispatch supports vertex arrays larger than one D3D12 x dimension.

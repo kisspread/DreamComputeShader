@@ -55,7 +55,6 @@ struct FDreamPipelineInvocation
 };
 
 struct FDreamSceneOutputHistory;
-struct FDreamSceneHistoryPage;
 struct FDreamGraphStorage;
 struct FDreamGraphEventQueue;
 
@@ -77,9 +76,9 @@ class DREAMCOMPUTESHADER_API FDreamPipelineRenderState
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FDreamPackedStorageTest;
     friend class FDreamIndirectCosts;
+    friend class FDreamPageCosts;
 #endif
     TSharedRef<FDreamSceneOutputHistory, ESPMode::ThreadSafe> AcquireHistory_GameThread();
-    TArray<TWeakPtr<FDreamSceneHistoryPage, ESPMode::ThreadSafe>> HistoryPages;
     TUniquePtr<FDreamGraphStorage> Storage;
     friend class FDreamPipelineGPU;
 };
