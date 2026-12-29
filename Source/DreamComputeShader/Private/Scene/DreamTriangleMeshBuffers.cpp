@@ -11,9 +11,12 @@ class FDreamPackTrianglesCS : public FGlobalShader
     DECLARE_GLOBAL_SHADER(FDreamPackTrianglesCS);
     SHADER_USE_PARAMETER_STRUCT(FDreamPackTrianglesCS,FGlobalShader);
 public:
+    class FInlineArgs : SHADER_PERMUTATION_BOOL("DCS_INLINE_DRAW_ARGS");
+    using FPermutationDomain = TShaderPermutationDomain<FInlineArgs>;
     BEGIN_SHADER_PARAMETER_STRUCT(FParameters,)
         SHADER_PARAMETER(uint32, VertexCapacity)
         SHADER_PARAMETER(uint32, IndexCapacity)
+        SHADER_PARAMETER(uint32, DrawBase)
         SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SourcePositions)
         SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, SourceNormals)
         SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SourceIndices)
@@ -32,20 +35,56 @@ public:
 IMPLEMENT_GLOBAL_SHADER(FDreamPackTrianglesCS,"/DreamCompute/Private/PackTriangles.usf","Main",SF_Compute);
 }
 
-void FDreamTriangleMeshBuffers::Allocate(int32 Vertices,int32 IndexSlots)
+void FDreamTriangleMeshBuffers::Allocate(int32 Vertices,int32 IndexSlots,
+    const TSharedPtr<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe>& Owner,
+    TArray<TWeakPtr<FDreamDrawPage,ESPMode::ThreadSafe>>& Pages)
 {
     check(IsInRenderingThread());
     VertexCapacity=Vertices; IndexCapacity=IndexSlots;
     // Vertices/Floats and packed tangent+sign pairs follow the engine LocalVertexFactory ABI.
     Positions=AllocatePooledBuffer(FRDGBufferDesc::CreateBufferDesc(4,3u*Vertices),TEXT("Dream.Mesh.Position"));
-    Tangents=AllocatePooledBuffer(FRDGBufferDesc::CreateBufferDesc(4,2u*Vertices),TEXT("Dream.Mesh.Tangents"));
+    // Only use the tail when all five words fit in the existing aligned allocation.
+    static_assert(sizeof(FRHIDrawIndexedIndirectParameters) == 5 * sizeof(uint32));
+    const uint32 End = Align(2u * Vertices * uint32(sizeof(uint32)), 32u);
+    const bool bInline = GDynamicRHI->GetInterfaceType()==ERHIInterfaceType::D3D12 &&
+        uint64(End)+sizeof(FRHIDrawIndexedIndirectParameters) <= Align(uint64(Vertices)*8, uint64(65536));
+    auto TangentDesc=FRDGBufferDesc::CreateBufferDesc(4,bInline ? End/4+5 : 2u*Vertices);
+    if (bInline) TangentDesc.Usage |= EBufferUsageFlags::DrawIndirect;
+    Tangents=AllocatePooledBuffer(TangentDesc,TEXT("Dream.Mesh.Tangents"));
     UVs=AllocatePooledBuffer(FRDGBufferDesc::CreateBufferDesc(8,Vertices),TEXT("Dream.Mesh.UV0"));
     auto IndicesDesc=FRDGBufferDesc::CreateBufferDesc(4,IndexSlots);
     IndicesDesc.Usage &= ~EBufferUsageFlags::VertexBuffer;
     IndicesDesc.Usage |= EBufferUsageFlags::IndexBuffer;
     Indices=AllocatePooledBuffer(IndicesDesc,TEXT("Dream.Mesh.Indices"));
-    Arguments=AllocatePooledBuffer(FRDGBufferDesc::CreateIndirectDesc<FRHIDrawIndexedIndirectParameters>(),
-        TEXT("Dream.Mesh.DrawIndexedArguments"));
+    if (bInline)
+    {
+        Arguments=Tangents;
+        ArgumentOffset=End;
+        return;
+    }
+    Pages.RemoveAllSwap([](const auto& Weak){return !Weak.IsValid();});
+    int32 Slot=0;
+    for (auto& Weak:Pages)
+    {
+        auto Candidate=Weak.Pin();
+        if (!Candidate) continue;
+        Slot=Candidate->Owners.IndexOfByPredicate([](const auto& Lease){return !Lease.IsValid();});
+        if (Slot==INDEX_NONE) Slot=Candidate->Owners.Num();
+        if (uint32(Slot)>=FDreamDrawPage::Slots) continue;
+        Page=Candidate;
+        break;
+    }
+    if (!Page)
+    {
+        Page=MakeShared<FDreamDrawPage,ESPMode::ThreadSafe>();
+        Page->Buffer=AllocatePooledBuffer(FRDGBufferDesc::CreateIndirectDesc(65536u/4),TEXT("Dream.Mesh.DrawIndexedArguments"));
+        Pages.Add(Page);
+        Slot=0;
+    }
+    if (Slot==Page->Owners.Num()) Page->Owners.AddDefaulted();
+    Page->Owners[Slot]=Owner;
+    Arguments=Page->Buffer;
+    ArgumentOffset=Slot*FDreamDrawPage::Stride;
 }
 
 bool FDreamTriangleMeshBuffers::Matches(const FDreamTriangleMeshOutputDecl& O) const
@@ -60,7 +99,7 @@ void FDreamTriangleMeshBuffers::Publish(FRDGBuilder& Graph, const FDreamTriangle
     auto TangentsRDG=Graph.RegisterExternalBuffer(Tangents);
     auto UVsRDG=Graph.RegisterExternalBuffer(UVs);
     auto IndicesRDG=Graph.RegisterExternalBuffer(Indices);
-    auto ArgsRDG=Graph.RegisterExternalBuffer(Arguments);
+    auto ArgsRDG=Page ? Graph.RegisterExternalBuffer(Arguments) : TangentsRDG;
     auto* P=Graph.AllocParameters<FDreamPackTrianglesCS::FParameters>();
     P->VertexCapacity=VertexCapacity; P->IndexCapacity=IndexCapacity;
     P->SourcePositions=Graph.CreateSRV(InPositions); P->SourceNormals=Graph.CreateSRV(InNormals);
@@ -69,18 +108,21 @@ void FDreamTriangleMeshBuffers::Publish(FRDGBuilder& Graph, const FDreamTriangle
     P->DrawTangents=Graph.CreateUAV(FRDGBufferUAVDesc(TangentsRDG,PF_R32_UINT));
     P->DrawUVs=Graph.CreateUAV(FRDGBufferUAVDesc(UVsRDG,PF_G32R32F));
     P->DrawIndices=Graph.CreateUAV(FRDGBufferUAVDesc(IndicesRDG,PF_R32_UINT));
-    P->DrawArguments=Graph.CreateUAV(FRDGBufferUAVDesc(ArgsRDG,PF_R32_UINT));
+    P->DrawBase=ArgumentOffset/4;
+    if (Page) P->DrawArguments=Graph.CreateUAV(FRDGBufferUAVDesc(ArgsRDG,PF_R32_UINT));
+    FDreamPackTrianglesCS::FPermutationDomain Variant;
+    Variant.Set<FDreamPackTrianglesCS::FInlineArgs>(!Page);
     // Wrapped dispatch supports vertex arrays larger than one D3D12 x dimension.
     const int32 WorkItems=FMath::Max(VertexCapacity,IndexCapacity/3);
     FComputeShaderUtils::AddPass(Graph,RDG_EVENT_NAME("Dcs.PublishTriangles %s",*O.Name.ToString()),
-        GetGlobalShaderMap(GMaxRHIFeatureLevel)->GetShader<FDreamPackTrianglesCS>(),P,
+        GetGlobalShaderMap(GMaxRHIFeatureLevel)->GetShader<FDreamPackTrianglesCS>(Variant),P,
         FComputeShaderUtils::GetGroupCountWrapped(WorkItems,64));
     const ERHIAccess VertexAccess=ERHIAccess::VertexOrIndexBuffer|ERHIAccess::SRVMask;
     Graph.SetBufferAccessFinal(PositionsRDG,VertexAccess);
-    Graph.SetBufferAccessFinal(TangentsRDG,VertexAccess);
+    if (Page) Graph.SetBufferAccessFinal(TangentsRDG,VertexAccess);
     Graph.SetBufferAccessFinal(UVsRDG,VertexAccess);
     Graph.SetBufferAccessFinal(IndicesRDG,ERHIAccess::VertexOrIndexBuffer);
-    Graph.SetBufferAccessFinal(ArgsRDG,ERHIAccess::IndirectArgs);
+    Graph.SetBufferAccessFinal(ArgsRDG,ArgumentAccess());
     PositionSource=O.Positions; NormalSource=O.Normals; IndexSource=O.Indices; CountSource=O.IndexCount;
     bPublished=true;
 }

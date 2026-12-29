@@ -10,7 +10,16 @@ StructuredBuffer<uint> SourceCount;
 RWBuffer<float> DrawPositions;
 RWBuffer<uint> DrawTangents;
 RWBuffer<uint> DrawIndices;
+#if defined(DCS_INLINE_DRAW_ARGS)
+uint DrawBase;
+#else
+static const uint DrawBase = 0;
+#endif
+#if defined(DCS_INLINE_DRAW_ARGS) && DCS_INLINE_DRAW_ARGS
+#define DrawArguments DrawTangents
+#else
 RWBuffer<uint> DrawArguments;
+#endif
 RWBuffer<float2> DrawUVs;
 
 uint PackSnorm(float3 axis)
@@ -25,9 +34,9 @@ void Main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint i = GetUnWrappedDispatchGroupId(group) * 64u + lane;
     uint faces = min(SourceCount[0], IndexCapacity) / 3u;
     if (i == 0) {
-        DrawArguments[0] = faces * 3u;
-        DrawArguments[1] = 1;
-        DrawArguments[2] = DrawArguments[3] = DrawArguments[4] = 0;
+        DrawArguments[DrawBase + 0] = faces * 3u;
+        DrawArguments[DrawBase + 1] = 1;
+        DrawArguments[DrawBase + 2] = DrawArguments[DrawBase + 3] = DrawArguments[DrawBase + 4] = 0;
     }
     if (i < VertexCapacity) {
         float4 p = SourcePositions[i];

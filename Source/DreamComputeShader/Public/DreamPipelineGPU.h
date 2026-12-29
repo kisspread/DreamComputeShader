@@ -76,6 +76,7 @@ class DREAMCOMPUTESHADER_API FDreamPipelineRenderState
     friend class UDreamInstanceComponent;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FDreamPackedStorageTest;
+    friend class FDreamIndirectCosts;
 #endif
     TSharedRef<FDreamSceneOutputHistory, ESPMode::ThreadSafe> AcquireHistory_GameThread();
     TArray<TWeakPtr<FDreamSceneHistoryPage, ESPMode::ThreadSafe>> HistoryPages;

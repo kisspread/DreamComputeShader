@@ -107,8 +107,7 @@ bool FDreamPackedStorageTest::RunTest(const FString&)
                 const FName Name = Names[I % Names.Num()];
                 auto* Counts = Graph.RegisterExternalBuffer(State->FindPooled_RenderThread(Name));
                 auto* Live = Graph.CreateSRV(FRDGBufferSRVDesc(Counts,State->GetBufferOffset_RenderThread(Name),1));
-                FRDGBufferRef Ranges=nullptr, Args=nullptr;
-                Outputs[I]->Prepare(Graph,Live,8,8,0,8,false,Ranges,Args);
+                Outputs[I]->Prepare(Graph,Live,8,8,0,8,false);
                 Pages.Add(Outputs[I]->Page->Buffer->GetRHI());
             }
             FRHIGPUBufferReadback Readback(TEXT("Dcs.TestHistory"));

@@ -222,10 +222,10 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
 
 bool CreateHelpers(FHelpers& Out, FString& Error)
 {
-    const FString Args = TEXT("cbuffer Config : register(b0) {uint Capacity;uint GroupWidth;uint2 Pad;};\n")
+    const FString Args = TEXT("cbuffer Config : register(b0) {uint Capacity;uint GroupWidth;uint Base;uint Pad;};\n")
         TEXT("StructuredBuffer<uint> Source : register(t0); RWBuffer<uint> Args : register(u0);\n")
-            TEXT("[numthreads(1,1,1)] void Main(uint3 Id:SV_DispatchThreadID) {uint n=min(Source[0],Capacity);Args[0]=n / "
-                 "GroupWidth + (n % GroupWidth != 0);Args[1]=1;Args[2]=1;}");
+            TEXT("[numthreads(1,1,1)] void Main(uint3 Id:SV_DispatchThreadID) {uint n=min(Source[0],Capacity);Args[Base]=n / "
+                 "GroupWidth + (n % GroupWidth != 0);Args[Base+1]=1;Args[Base+2]=1;}");
     const FString Clamp =
         TEXT("cbuffer Config : register(b0) {uint Capacity;uint3 Pad;}; RWStructuredBuffer<uint> Count : register(u0);\n")
             TEXT("[numthreads(1,1,1)] void Main(uint3 Id:SV_DispatchThreadID) {Count[0]=min(Count[0],Capacity);}");

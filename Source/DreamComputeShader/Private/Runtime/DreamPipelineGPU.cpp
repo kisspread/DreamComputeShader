@@ -135,20 +135,19 @@ bool CaptureAssetTextures(const FDreamPipelinePlan& Plan, const TMap<FName, TTex
     return true;
 }
 
-FUniformBufferRHIRef HelperCB(const FHelpers& Helpers, uint32 Limit, uint32 Threads)
+FUniformBufferRHIRef HelperCB(const FHelpers& Helpers, uint32 Limit, uint32 Threads, uint32 Base = 0)
 {
-    alignas(16) const uint32 Data[4] = {Limit, Threads, 0, 0};
+    alignas(16) const uint32 Data[4] = {Limit, Threads, Base, 0};
     return RHICreateUniformBuffer(Data, Helpers.Layout, UniformBuffer_SingleFrame);
 }
 
-FRDGBufferRef MakeIndirectArgs(FRDGBuilder& Graph, FRDGBufferSRVRef Count, int32 Limit, int32 Threads, const FHelpers& Helpers)
+void MakeIndirectArgs(FRDGBuilder& Graph, FRDGBufferSRVRef Count, int32 Limit, int32 Threads, const FHelpers& Helpers,
+                      FRDGBufferRef Args, uint32 Offset)
 {
-    auto* Args =
-        Graph.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc<FRHIDispatchIndirectParameters>(), TEXT("Dcs.DispatchArgs"));
     auto* P = Graph.AllocParameters<FMakeArgsResources>();
     P->Source = Count;
     P->Args = Graph.CreateUAV(FRDGBufferUAVDesc(Args, PF_R32_UINT));
-    auto CB = HelperCB(Helpers, Limit, Threads);
+    auto CB = HelperCB(Helpers, Limit, Threads, Offset / sizeof(uint32));
     Graph.AddPass(RDG_EVENT_NAME("Dcs.BuildDispatchArgs"), P, ERDGPassFlags::Compute,
                   [P, CB, Shader = Helpers.Args](FRHIComputeCommandList& Cmd)
                   {
@@ -160,7 +159,6 @@ FRDGBufferRef MakeIndirectArgs(FRDGBuilder& Graph, FRDGBufferSRVRef Count, int32
                       Cmd.SetBatchedShaderParameters(Shader, B);
                       Cmd.DispatchComputeShader(1, 1, 1);
                   });
-    return Args;
 }
 
 void ClampCount(FRDGBuilder& Graph, FRDGBufferRef Count, int32 Limit, const FHelpers& Helpers, FUnorderedAccessViewRHIRef View)
@@ -199,6 +197,7 @@ struct FDreamGraphStorage
     TMap<FName, TRefCountPtr<FRDGPooledBuffer>> Buffers;
     TMap<FName, TRefCountPtr<IPooledRenderTarget>> Textures;
     TMap<FName, TSharedPtr<FDreamTriangleMeshBuffers, ESPMode::ThreadSafe>> Meshes;
+    TArray<TWeakPtr<FDreamDrawPage, ESPMode::ThreadSafe>> DrawPages;
 };
 
 FDreamPipelineRenderState::FDreamPipelineRenderState() : Storage(MakeUnique<FDreamGraphStorage>())
@@ -213,7 +212,7 @@ TSharedPtr<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe> FDreamPipelineRenderSt
     if (!Mesh || Mesh->VertexCapacity!=VertexCapacity || Mesh->IndexCapacity!=IndexCapacity)
     {
         Mesh=MakeShared<FDreamTriangleMeshBuffers,ESPMode::ThreadSafe>();
-        Mesh->Allocate(VertexCapacity,IndexCapacity);
+        Mesh->Allocate(VertexCapacity,IndexCapacity,Mesh,Storage->DrawPages);
     }
     return Mesh;
 }
@@ -569,6 +568,26 @@ uint32 ScalarBits(const FString& Type, double Value)
     return Bits;
 }
 
+// One scratch buffer per RDG batch. Each distinct geometry has its own command.
+// A counter write only invalidates the commands derived from that counter.
+struct FDispatchTable
+{
+    struct FEntry
+    {
+        FName Counter;
+        int32 Width, Limit;
+        bool bReady;
+    };
+    TArray<FEntry, TInlineAllocator<4>> Entries;
+    FRDGBufferRef Buffer = nullptr;
+
+    void Invalidate(FName Name)
+    {
+        for (auto& Entry : Entries)
+            if (Entry.Counter == Name) Entry.bReady = false;
+    }
+};
+
 struct FResources
 {
     explicit FResources(const FDreamGraphStorage& InStorage) : Storage(InStorage) {}
@@ -582,9 +601,6 @@ struct FResources
         return Graph.CreateSRV(Buf.FindChecked(Name));
     }
     TMap<FName, FRDGTextureRef> Tex;
-    FName ArgsCounter;
-    int32 ArgsWidth=0, ArgsLimit=0;
-    FRDGBufferRef CachedArgs=nullptr;
 };
 
 FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass, const FWork& Work,
@@ -614,7 +630,7 @@ FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamP
     return RHICreateUniformBuffer(Data.GetData(), Stage.Layout, UniformBuffer_SingleFrame);
 }
 
-void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGraph& Program, const FWork& W,
+void RunStage(FRDGBuilder& Graph, FResources& Resources, FDispatchTable& Dispatch, const FDreamCompiledGraph& Program, const FWork& W,
               const TMap<FName, double>& Scalars)
 {
     const auto& Pass = Program.Plan.Passes[W.PassIndex];
@@ -670,22 +686,36 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
         }
     }
     FRDGBufferRef Args = nullptr;
+    uint32 DispatchOffset = 0;
     if (!W.Counter.IsNone())
     {
-        const int32 Width=Pass.Domain.Kind==EDreamDomainKind::Groups ? 1 : Stage.Threads.X;
-        if (!Resources.CachedArgs || Resources.ArgsCounter!=W.Counter || Resources.ArgsWidth!=Width || Resources.ArgsLimit!=W.Limit)
+        const int32 Width = Pass.Domain.Kind == EDreamDomainKind::Groups ? 1 : Stage.Threads.X;
+        if (!Dispatch.Buffer)
         {
-            Resources.CachedArgs=MakeIndirectArgs(Graph,Resources.Read(Graph, W.Counter),W.Limit,Width,Program.Helpers);
-            Resources.ArgsCounter=W.Counter; Resources.ArgsWidth=Width; Resources.ArgsLimit=W.Limit;
+            // Each pass names one counter and fixes its width and capacity at compile time.
+            Dispatch.Buffer = Graph.CreateBuffer(FRDGBufferDesc::CreateIndirectDesc<FRHIDispatchIndirectParameters>(
+                Program.Plan.Passes.Num()), TEXT("Dcs.DispatchArgs"));
         }
-        Args=Resources.CachedArgs;
+        int32 Slot = Dispatch.Entries.IndexOfByPredicate([&](const auto& E)
+        {
+            return E.Counter == W.Counter && E.Width == Width && E.Limit == W.Limit;
+        });
+        if (Slot == INDEX_NONE)
+            Slot = Dispatch.Entries.Add({W.Counter, Width, W.Limit, false});
+        Args = Dispatch.Buffer;
+        DispatchOffset = Slot * sizeof(FRHIDispatchIndirectParameters);
+        if (!Dispatch.Entries[Slot].bReady)
+        {
+            MakeIndirectArgs(Graph, Resources.Read(Graph, W.Counter), W.Limit, Width, Program.Helpers, Args, DispatchOffset);
+            Dispatch.Entries[Slot].bReady = true;
+        }
     }
     Params->Args = Args;
     auto CB = BindConstants(Program.Plan, Pass, W, Stage, Scalars);
     const FIntVector Groups = FComputeShaderUtils::GetGroupCount(W.Extent, Stage.Threads);
     Graph.AddPass(
         RDG_EVENT_NAME("Dcs.%s", *Pass.Name.ToString()), Params, ERDGPassFlags::Compute,
-        [Params, CB, Shader = Stage.Shader, Groups, Args, CounterViews = MoveTemp(CounterViews),
+        [Params, CB, Shader = Stage.Shader, Groups, Args, DispatchOffset, CounterViews = MoveTemp(CounterViews),
          CBSlot = Stage.Reflection.CBVs.Num() ? Stage.Reflection.CBVs[0].SlotIndex : INDEX_NONE,
          WrapSlot = Stage.WrapSlot, ClampSlot = Stage.ClampSlot](FRHIComputeCommandList& Cmd)
         {
@@ -714,13 +744,13 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGra
             }
             Cmd.SetBatchedShaderParameters(Shader, B);
             if (Args)
-                Cmd.DispatchIndirectComputeShader(Args->GetIndirectRHICallBuffer(), 0);
+                Cmd.DispatchIndirectComputeShader(Args->GetIndirectRHICallBuffer(), DispatchOffset);
             else
                 Cmd.DispatchComputeShader(Groups.X, Groups.Y, Groups.Z);
         });
     for (const auto* R : ClampAfter)
     {
-        if (Resources.ArgsCounter==R->Name) Resources.CachedArgs=nullptr;
+        Dispatch.Invalidate(R->Name);
         ClampCount(Graph, Resources.Buf.FindChecked(R->Name), Program.Plan.FindResource(R->CounterFor)->Capacity,
                    Program.Helpers, Resources.Storage.CounterViews.FindRef(R->Name));
     }
@@ -1036,6 +1066,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                 if (!P->Plan.TriangleMeshOutputs.ContainsByPredicate([&](const auto& O){return O.Name==It.Key();}))
                     It.RemoveCurrent();
             TSet<FName> MeshWrites;
+            DreamGraph::FDispatchTable Dispatch;
             for (const FSubmission& Item : Batch)
             {
                 RDG_EVENT_SCOPE(Graph, "Dcs.Pipeline.%s.%s", *P->Plan.Name.ToString(),
@@ -1069,6 +1100,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                 for (const auto& R : P->Plan.Resources)
                 {
                     const bool Persist = R.Life != EDreamResourceLife::Temp;
+                    if (!Persist && R.Kind == EDreamResourceKind::Counter) Dispatch.Invalidate(R.Name);
                     if (DreamGraph::IsTexture(R.Kind))
                     {
                         FRDGTextureRef Texture;
@@ -1126,6 +1158,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                 {
                     if (U.Bytes.IsEmpty())
                         continue;
+                    Dispatch.Invalidate(U.Name);
                     const int32 Stride = P->Plan.FindResource(U.Name)->Stride;
                     auto* Src = CreateStructuredBuffer(Graph, TEXT("Dcs.Upload"), Stride, U.Bytes.Num() / Stride,
                                                        U.Bytes.GetData(), U.Bytes.Num());
@@ -1133,7 +1166,7 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
                                       U.Bytes.Num());
                 }
                 for (const auto& W : Item.Work)
-                    DreamGraph::RunStage(Graph, Resources, *P, W, Item.Scalars);
+                    DreamGraph::RunStage(Graph, Resources, Dispatch, *P, W, Item.Scalars);
                 if (!P->Plan.TriangleMeshOutputs.IsEmpty())
                 {
                     for (const auto& Upload:Item.Uploads) MeshWrites.Add(Upload.Name);

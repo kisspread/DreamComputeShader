@@ -6,10 +6,16 @@
 struct DreamInstanceRow { float4 Position; float4 Rotation; float4 Scale; };
 StructuredBuffer<DreamInstanceRow> Instances;
 StructuredBuffer<uint> LiveCount;
+#if defined(DCS_INDIRECT_HISTORY)
+RWBuffer<uint> PriorCount;
+Buffer<uint> Ranges;
+uint DispatchBase;
+#else
 RWStructuredBuffer<uint> PriorCount;
 RWStructuredBuffer<uint> WriteRanges;
 RWBuffer<uint> GroupArgs;
 StructuredBuffer<uint> Ranges;
+#endif
 uint Capacity;
 uint MaxSourceRows;
 uint DirtyStart;
@@ -30,7 +36,11 @@ uint PayloadFlags;
 [numthreads(1, 1, 1)]
 void PrepareWrite(uint3 Id : SV_DispatchThreadID)
 {
+#if defined(DCS_FIXED_COUNT) && DCS_FIXED_COUNT
+    uint live = MaxSourceRows;
+#else
     uint live = min(LiveCount[0], MaxSourceRows);
+#endif
     uint prior = ResetHistory != 0u ? 0u : min(PriorCount[HistoryBase + 0], Capacity);
     // On a fresh scene allocation establish visibility for every reserved slot once.
     // On subsequent updates a full producer notification only touches live data.
@@ -41,11 +51,13 @@ void PrepareWrite(uint3 Id : SV_DispatchThreadID)
     // Full coverage of the count delta makes the second interval redundant.
     if (first <= countStart && stop >= countStop) countStop = countStart;
     uint work = (stop - first) + (countStop - countStart);
+#if !defined(DCS_INDIRECT_HISTORY)
     WriteRanges[0] = first;
     WriteRanges[1] = stop;
     WriteRanges[2] = countStart;
     WriteRanges[3] = countStop;
     WriteRanges[4] = live;
+#endif
     PriorCount[HistoryBase + 0] = live;
     PriorCount[HistoryBase + 1] = first;
     PriorCount[HistoryBase + 2] = stop;
@@ -53,7 +65,13 @@ void PrepareWrite(uint3 Id : SV_DispatchThreadID)
     PriorCount[HistoryBase + 4] = countStop;
     PriorCount[HistoryBase + 5] = ResetHistory != 0u ? 1u : PriorCount[HistoryBase + 5] + 1u;
     uint3 groups = GetGroupCountWrapped((work + 63u) / 64u, uint2(65535u, 65535u));
+#if defined(DCS_INDIRECT_HISTORY)
+    PriorCount[DispatchBase] = groups.x;
+    PriorCount[DispatchBase + 1] = groups.y;
+    PriorCount[DispatchBase + 2] = groups.z;
+#else
     GroupArgs[0] = groups.x; GroupArgs[1] = groups.y; GroupArgs[2] = groups.z;
+#endif
 }
 
 float3 RotateAxis(float3 axis, float4 q)
@@ -66,19 +84,25 @@ float3 RotateAxis(float3 axis, float4 q)
 void WriteScene(uint3 Group : SV_GroupID, uint Local : SV_GroupIndex)
 {
     uint k = GetUnWrappedDispatchThreadId(Group, Local, 64u);
-    uint first = Ranges[0], stop = Ranges[1], explicitWork = stop-first;
+#if defined(DCS_INDIRECT_HISTORY)
+    // The previous-write record already contains the live count and both intervals.
+    uint start = HistoryBase + 1, live = Ranges[HistoryBase];
+#else
+    uint start = 0, live = Ranges[4];
+#endif
+    uint first = Ranges[start], stop = Ranges[start + 1], explicitWork = stop-first;
     uint slot;
     if (k < explicitWork)
         slot = first + k;
     else
     {
-        slot = Ranges[2] + (k - explicitWork);
-        if (slot >= Ranges[3] || (slot >= first && slot < stop)) return;
+        slot = Ranges[start + 2] + (k - explicitWork);
+        if (slot >= Ranges[start + 3] || (slot >= first && slot < stop)) return;
     }
     FPrimitiveSceneData prim = GetPrimitiveData(DreamPrimitiveId);
     if (slot >= uint(prim.NumInstanceSceneDataEntries)) return;
     uint sceneIndex = uint(prim.InstanceSceneDataOffset) + slot;
-    if (slot >= Ranges[4])
+    if (slot >= live)
     {
         WriteInstancePrimitiveIdAndFlags(sceneIndex, DreamPrimitiveId, INSTANCE_SCENE_DATA_FLAG_HIDDEN);
         return;

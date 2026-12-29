@@ -17,9 +17,17 @@ A repeatable result needs multiple runs after warm-up. A timestamp is a debuggin
 
 On D3D12 a pipeline instance packs its persistent counters into one structured buffer. Each shader binding still sees a single uint, including atomic operations and GetDimensions. A stage that reads and writes different counters uses a temporary copy for its reads to keep the SRV and UAV states separate. Temporary counters keep their original lifetime. Other RHIs keep separate counter allocations.
 
-An instance output owns a six-word history slot. Different components have different slots even when they render the same rows. A 64 KiB page holds 2,730 slots. When a slot is reused its first write starts a new history. The pages belong to one pipeline instance and are released when their last output and queued write are gone.
+An instance output owns a six-word history slot. Different components have different slots even when they render the same rows. The same 64 KiB page holds the matching indirect dispatch triplets, each aligned to 16 bytes. The page fits 1,638 outputs. The writer reads its ranges from the history record. A fixed output uses the shader's MaxSourceRows parameter and needs no count upload. When a slot is reused its first write starts a new history. The pages belong to one pipeline instance and are released when their last output and queued write are gone.
 
 Run the RHI preset and inspect the PackedStorage entry in index.json. It compares the D3D12 allocation requirements of four counters and 22 output histories with the same number of independent buffers held at once. The numbers cover these resources only. Heap reuse, outstanding GPU work, temporary resources and other editor allocations affect process-wide residency.
+
+## Indirect work
+
+A compute batch uses one indirect buffer. Commands can be reused within that batch while the counter, group width and limit are unchanged. Uploading or writing a counter invalidates its entries. Temporary counters start fresh on each invocation.
+
+D3D12 triangle meshes store the five draw words after the packed tangents when a 32-byte-aligned command fits in the same allocation. Meshes without enough space use slots on shared 64 KiB argument pages owned by the pipeline instance. A single mesh with no spare space therefore saves no draw allocation. Other RHIs use the separate pages. A new output never reuses a slot that a scene proxy is still holding.
+
+Run the All preset on Windows D3D12 and look for `DreamComputeShader.Indirect.Costs` in the JSON report. Prepare22 times preparation for 22 fixed outputs, excluding the GPU Scene write. Publish8 times conversion of eight arch meshes, excluding rasterization. Each reports 21 samples of 12 repetitions after warmup. Indirect64Queue measures 32 invocations of two alternating dispatches with stable counts. The paired Arch24 tests alternate a dedicated argument buffer and an inline command in the same process, with 24 separate regenerations per sample. Queue timestamps include submission gaps. Compare repeated runs and note device clocks and other workloads. Memory figures describe the tested buffers, not process residency.
 
 ## Workload checklist
 

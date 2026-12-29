@@ -97,7 +97,7 @@ public:
             auto& Element=Batch.Elements[0];
             Element.IndexBuffer=&Indices;
             Element.IndirectArgsBuffer=Buffers->Arguments->GetRHI();
-            Element.IndirectArgsOffset=0; Element.NumPrimitives=0; Element.NumInstances=1;
+            Element.IndirectArgsOffset=Buffers->ArgumentOffset; Element.NumPrimitives=0; Element.NumInstances=1;
             Element.FirstIndex=0; Element.MinVertexIndex=0; Element.MaxVertexIndex=Source.VertexCapacity-1;
             auto& Uniform=Collector.AllocateOneFrameResource<FDynamicPrimitiveUniformBuffer>();
             FPrimitiveUniformShaderParametersBuilder Builder;
@@ -148,8 +148,15 @@ TArray<int32> UDreamTriangleMeshComponent::InspectDrawArgs() const
         FRDGBuilder Graph(Cmd);
         auto Buffer=Graph.RegisterExternalBuffer(Mesh->Arguments);
         constexpr uint32 Bytes=sizeof(FRHIDrawIndexedIndirectParameters);
-        AddEnqueueCopyPass(Graph,&Readback,Buffer,Bytes);
-        Graph.SetBufferAccessFinal(Buffer,ERHIAccess::IndirectArgs);
+        // Read back only the command, even if it lives after millions of tangents.
+        if (Mesh->ArgumentOffset)
+        {
+            auto* Slice=Graph.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4,5),TEXT("Dream.InspectCommand"));
+            AddCopyBufferPass(Graph,Slice,0,Buffer,Mesh->ArgumentOffset,Bytes);
+            AddEnqueueCopyPass(Graph,&Readback,Slice,Bytes);
+        }
+        else AddEnqueueCopyPass(Graph,&Readback,Buffer,Bytes);
+        Graph.SetBufferAccessFinal(Buffer,Mesh->ArgumentAccess());
         Graph.Execute();Cmd.SubmitAndBlockUntilGPUIdle();
         if (const void* Raw=Readback.Lock(Bytes))
         {
