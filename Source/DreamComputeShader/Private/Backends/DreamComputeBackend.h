@@ -19,6 +19,20 @@ struct FStage
     int32 WrapSlot = INDEX_NONE;
     int32 ClampSlot = INDEX_NONE;
 };
+// Optional direct kernel. Each z slice gets its own constants and resource
+// descriptors, so the user's shader still sees each buffer starting at zero.
+struct FFusedKernel
+{
+    struct FBinding { FName Resource; int32 Slot; bool bWrite; };
+    struct FLane { TArray<FBinding, TInlineAllocator<4>> Bindings; };
+    TArray<FLane> Lanes;
+    FComputeShaderRHIRef Shader;
+    FUniformBufferLayoutRHIRef Layout;
+    uint32 Words = 0;
+};
+
+TSharedPtr<const FFusedKernel> MakeFusedKernel(const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass,
+                                              const FStage& Stage);
 struct FHelpers
 {
     FComputeShaderRHIRef Args, Clamp;

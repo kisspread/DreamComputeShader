@@ -192,6 +192,8 @@ struct FDreamCompiledGraph
     TMap<FString, DreamGraph::FStage> Stages;
     DreamGraph::FHelpers Helpers;
     int32 PersistentCounterCount = 0;
+    // Game-thread cache. Prepared commands retain the immutable shader by value.
+    mutable TMap<int32,TSharedPtr<const DreamGraph::FFusedKernel>> Variants;
 };
 
 struct FDreamCounterPage : FDreamDataPage {};
@@ -639,7 +641,7 @@ struct FResources
 {
     explicit FResources(const FDreamGraphStorage& InStorage) : Storage(InStorage) {}
     const FDreamGraphStorage& Storage;
-    TMap<FName, FRDGBufferRef> Buf;
+    TMap<FName, FRDGBufferRef,TInlineSetAllocator<8>> Buf;
     FRDGBufferRef Counters = nullptr;
     FRDGBufferSRVRef Read(FRDGBuilder& Graph, FName Name, FRDGBufferRef Snapshot = nullptr) const
     {
@@ -651,13 +653,9 @@ struct FResources
     TMap<FName, FRDGTextureRef> Tex;
 };
 
-FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass, const FWork& Work,
-                                   const FStage& Stage, const TMap<FName, double>& Scalars)
+void FillConstants(uint32* Data, const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass,
+                   const FWork& Work, const TMap<FName, double>& Scalars)
 {
-    if (!Stage.Layout.IsValid())
-        return {};
-    TArray<uint32, TAlignedHeapAllocator<16>> Data;
-    Data.SetNumZeroed(Stage.ConstantBytes / sizeof(uint32));
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
         Data[Axis] = Work.Origin[Axis];
@@ -675,14 +673,100 @@ FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamP
         Data[Slot] = ScalarBits(Port.ElementType, Override ? *Override : Plan.FindParam(Param)->DefaultValue);
         Slot += 4;
     }
+}
+
+FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass, const FWork& Work,
+                                   const FStage& Stage, const TMap<FName, double>& Scalars)
+{
+    if (!Stage.Layout.IsValid())
+        return {};
+    TArray<uint32, TAlignedHeapAllocator<16>> Data;
+    Data.SetNumZeroed(Stage.ConstantBytes / sizeof(uint32));
+    FillConstants(Data.GetData(), Plan, Pass, Work, Scalars);
     return RHICreateUniformBuffer(Data.GetData(), Stage.Layout, UniformBuffer_SingleFrame);
 }
+
+BEGIN_SHADER_PARAMETER_STRUCT(FFusedParameters, )
+SHADER_PARAMETER_RDG_BUFFER_SRV_ARRAY(StructuredBuffer<uint>, Inputs, [32])
+SHADER_PARAMETER_RDG_BUFFER_UAV_ARRAY(RWStructuredBuffer<uint>, Outputs, [16])
+END_SHADER_PARAMETER_STRUCT()
+
+// All lanes in this dispatch run the same terminal pass. Hold ordinary RDG
+// dependencies for each resource, even for counters whose RHI views are sliced.
+struct FFusedDispatch
+{
+    const FFusedKernel* Kernel = nullptr;
+    FFusedParameters* Params = nullptr;
+    TArray<uint32,TAlignedHeapAllocator<16>> Constants;
+    TStaticArray<FUnorderedAccessViewRHIRef,16> Views;
+    FIntVector Groups = FIntVector::ZeroValue;
+    int32 Lane = 0;
+
+    void Add(FRDGBuilder& Graph, FResources& Resources, const FDreamCompiledGraph& Program,
+             const FWork& W, const TMap<FName,double>& Scalars, FGroupOutputs& Group)
+    {
+        const auto& Pass = Program.Plan.Passes[W.PassIndex];
+        if (!Lane)
+        {
+            Params = Graph.AllocParameters<FFusedParameters>();
+            for (int32 I=0;I<32;++I) Params->Inputs[I]=nullptr;
+            for (int32 I=0;I<16;++I) Params->Outputs[I]=nullptr;
+            Constants.SetNumZeroed(Kernel->Words * Kernel->Lanes.Num());
+            const auto& K = *Program.Plan.FindKernel(Pass.Kernel);
+            Groups = FComputeShaderUtils::GetGroupCount(W.Extent, K.Threads);
+            Groups.Z = Kernel->Lanes.Num();
+        }
+        FillConstants(Constants.GetData()+Lane*Kernel->Words,Program.Plan,Pass,W,Scalars);
+        for (const auto& Port : Kernel->Lanes[Lane].Bindings)
+        {
+            if (!Port.bWrite)
+            {
+                Params->Inputs[Port.Slot] = Resources.Read(Graph, Port.Resource);
+                continue;
+            }
+            if (const auto* View = Resources.Storage.CounterViews.Find(Port.Resource))
+            {
+                Views[Port.Slot] = *View;
+                Params->Outputs[Port.Slot] = Group.Writer(Graph, Resources.Counters);
+                const auto* R = Program.Plan.FindResource(Port.Resource);
+                Group.AddLimit(Resources.Counters, Resources.Storage.CounterOffsets.FindChecked(Port.Resource),
+                    Program.Plan.FindResource(R->CounterFor)->Capacity);
+            }
+            else Params->Outputs[Port.Slot] = Graph.CreateUAV(Resources.Buf.FindChecked(Port.Resource));
+        }
+        if (++Lane < Kernel->Lanes.Num()) return;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (DreamSubmitTrace::Queries) ++DreamSubmitTrace::Fused;
+#endif
+        auto CB = RHICreateUniformBuffer(Constants.GetData(),Kernel->Layout,UniformBuffer_SingleFrame);
+        Graph.AddPass(RDG_EVENT_NAME("Dcs.Fused.%s x%d", *Pass.Name.ToString(), Lane),Params,ERDGPassFlags::Compute,
+            [P=Params, CB, Shader=Kernel->Shader, CounterViews=MoveTemp(Views), Size=Groups](FRHIComputeCommandList& Cmd)
+            {
+                SetComputePipelineState(Cmd,Shader);
+                auto& B=Cmd.GetScratchShaderParameters();
+                B.SetShaderUniformBuffer(0,CB);
+                for (int32 I=0;I<32;++I)
+                    if (auto* V=P->Inputs[I]) B.SetShaderResourceViewParameter(I,V->GetRHI());
+                for (int32 I=0;I<16;++I)
+                    if (auto* V=P->Outputs[I])
+                    {
+                        auto* Whole=V->GetRHI();
+                        B.SetUAVParameter(I,CounterViews[I] ? CounterViews[I].GetReference() : Whole);
+                    }
+                Cmd.SetBatchedShaderParameters(Shader,B);
+                Cmd.DispatchComputeShader(Size.X,Size.Y,Size.Z);
+            });
+    }
+};
 
 void RunStage(FRDGBuilder& Graph, FResources& Resources, FDispatchTable& Dispatch, const FDreamCompiledGraph& Program, const FWork& W,
               const TMap<FName, double>& Scalars, FGroupOutputs* Final)
 {
     const auto& Pass = Program.Plan.Passes[W.PassIndex];
     const auto& Stage = Program.Stages.FindChecked(StageKey(Pass.Kernel, !W.Counter.IsNone(), Pass.Domain.Kind));
+#if WITH_DEV_AUTOMATION_TESTS
+    if (DreamSubmitTrace::Queries) ++DreamSubmitTrace::Single;
+#endif
     auto* Params = Graph.AllocParameters<FPassResources>();
     for (int32 S = 0; S < MaxBindings; ++S)
     {
@@ -939,7 +1023,47 @@ struct FDreamPipelineGPU::FPrepared
     TArray<FSubmission> Batch;
     TArray<FDreamGraphEventRef> Requests;
 
-    void Append(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph, DreamGraph::FGroupOutputs* Group = nullptr);
+    TSharedPtr<const DreamGraph::FFusedKernel> Fusion;
+    void Append(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph, DreamGraph::FGroupOutputs* Group = nullptr,
+                DreamGraph::FFusedDispatch* Combined = nullptr);
+
+    int32 Candidate() const
+    {
+        const auto& Item=Batch[0];
+        if (Item.Work.IsEmpty() || !Item.External.IsEmpty() || !Item.AssetTextures.IsEmpty() || !Item.Events.IsEmpty())
+            return INDEX_NONE;
+        const auto& W=Item.Work.Last();
+        if (!W.Counter.IsNone() || W.Extent.Z!=1) return INDEX_NONE;
+        return W.PassIndex;
+    }
+
+    static void FindRuns(TArray<FPrepared>& Jobs)
+    {
+        if (GDynamicRHI->GetInterfaceType()!=ERHIInterfaceType::D3D12) return;
+        for (int32 Begin=0;Begin<Jobs.Num();)
+        {
+            auto& Job=Jobs[Begin];
+            const int32 Index=Job.Candidate();
+            if (Index==INDEX_NONE) {++Begin;continue;}
+            int32 End=Begin+1;
+            while (End<Jobs.Num() && Jobs[End].P==Job.P && Jobs[End].Candidate()==Index &&
+                   Jobs[End].Batch[0].Work.Last().Extent==Job.Batch[0].Work.Last().Extent) ++End;
+            if (End-Begin>=2)
+            {
+                auto& Cache=Job.P->Variants;
+                if (!Cache.Contains(Index))
+                {
+                    const auto& Pass=Job.P->Plan.Passes[Index];
+                    const auto& Stage=Job.P->Stages.FindChecked(DreamGraph::StageKey(Pass.Kernel,false,Pass.Domain.Kind));
+                    Cache.Add(Index,DreamGraph::MakeFusedKernel(Job.P->Plan,Pass,Stage));
+                }
+                const auto& Variant=Cache.FindChecked(Index);
+                if (Variant && End-Begin>=Variant->Lanes.Num())
+                    for (int32 I=Begin;I<End;++I) Jobs[I].Fusion=Variant;
+            }
+            Begin=End;
+        }
+    }
 };
 
 bool FDreamPipelineGPU::Execute(const FDreamPipelineInvocation& In, FString& Error)
@@ -1000,9 +1124,14 @@ bool FDreamPipelineGPU::ExecuteTogether(TArray<FDreamPipelineCall> Calls, FStrin
     }
     // A rejected call must not consume event capacity, publish a partial mesh,
     // or replace any participant's last successful submission.
+    bool bCombine=true;
+#if WITH_DEV_AUTOMATION_TESTS
+    bCombine=!DreamSubmitTrace::bControl && !FParse::Param(FCommandLine::Get(),TEXT("DcsNoFusion"));
+#endif
+    if (bCombine) FPrepared::FindRuns(Jobs);
     for (int32 I = 0; I < Calls.Num(); ++I) Calls[I].Pipeline->Accept(Jobs[I]);
 
-    ENQUEUE_RENDER_COMMAND(DcsExecuteTogether)([Jobs = MoveTemp(Jobs)](FRHICommandListImmediate& Cmd) mutable
+    ENQUEUE_RENDER_COMMAND(DcsExecuteTogether)([Jobs = MoveTemp(Jobs), bCombine](FRHICommandListImmediate& Cmd) mutable
     {
         // Bound graph handles and concurrent scratch allocations. A large job
         // runs alone. The next graph starts only after the previous one is submitted.
@@ -1044,8 +1173,26 @@ bool FDreamPipelineGPU::ExecuteTogether(TArray<FDreamPipelineCall> Calls, FStrin
 #endif
             DreamGraph::FGroupOutputs Outputs;
             auto* Group = End - First > 1 ? &Outputs : nullptr;
-            for (; First < End; ++First) Jobs[First].Append(Cmd, Graph, Group);
-            Outputs.Publish(Graph);
+            while (First < End)
+            {
+                const auto* Kernel=Jobs[First].Fusion.Get();
+                const int32 Width=Kernel ? Kernel->Lanes.Num() : 0;
+                // A cap or scratch budget may split a game-thread run. Never
+                // dispatch a partial slice or pad it with another owner's UAV.
+                if (Width && First+Width<=End &&
+                    !MakeArrayView(Jobs).Slice(First,Width).ContainsByPredicate([&](const FPrepared& Item)
+                    {
+                        return Item.Fusion.Get()!=Kernel ||
+                            Item.Batch[0].Work.Last().Extent!=Jobs[First].Batch[0].Work.Last().Extent;
+                    }))
+                {
+                    DreamGraph::FFusedDispatch Combined;
+                    Combined.Kernel=Kernel;
+                    for (int32 I=0;I<Width;++I) Jobs[First++].Append(Cmd, Graph, Group, &Combined);
+                }
+                else Jobs[First++].Append(Cmd, Graph, Group);
+            }
+            Outputs.Publish(Graph,bCombine);
 #if WITH_DEV_AUTOMATION_TESTS
             DreamSubmitTrace::Stamp(Graph);
 #endif
@@ -1220,7 +1367,8 @@ void FDreamPipelineGPU::Accept(FPrepared& Job)
     }
 }
 
-void FDreamPipelineGPU::FPrepared::Append(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph, DreamGraph::FGroupOutputs* Group)
+void FDreamPipelineGPU::FPrepared::Append(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph,
+    DreamGraph::FGroupOutputs* Group, DreamGraph::FFusedDispatch* Combined)
 {
     for (FSubmission& Item : Batch)
     {
@@ -1249,7 +1397,7 @@ void FDreamPipelineGPU::FPrepared::Append(FRHICommandListImmediate& Cmd, FRDGBui
     for (auto It=Storage.Meshes.CreateIterator();It;++It)
         if (!P->Plan.TriangleMeshOutputs.ContainsByPredicate([&](const auto& O){return O.Name==It.Key();}))
             It.RemoveCurrent();
-    TSet<FName> MeshWrites;
+    TSet<FName,DefaultKeyFuncs<FName>,TInlineSetAllocator<4>> MeshWrites;
     DreamGraph::FDispatchTable Dispatch;
     for (const FSubmission& Item : Batch)
     {
@@ -1331,8 +1479,13 @@ void FDreamPipelineGPU::FPrepared::Append(FRHICommandListImmediate& Cmd, FRDGBui
         auto* Final = Group && Resources.Counters && Item.Events.IsEmpty() && Item.External.IsEmpty() &&
             Item.AssetTextures.IsEmpty() && &Item == &Batch.Last() ? Group : nullptr;
         for (const auto& W : Item.Work)
-            DreamGraph::RunStage(Graph, Resources, Dispatch, *P, W, Item.Scalars,
-                                 &W == &Item.Work.Last() ? Final : nullptr);
+        {
+            if (Combined && &W == &Item.Work.Last())
+                Combined->Add(Graph, Resources, *P, W, Item.Scalars, *Group);
+            else
+                DreamGraph::RunStage(Graph, Resources, Dispatch, *P, W, Item.Scalars,
+                                     &W == &Item.Work.Last() ? Final : nullptr);
+        }
         if (!P->Plan.TriangleMeshOutputs.IsEmpty())
         {
             for (const auto& Upload:Item.Uploads) MeshWrites.Add(Upload.Name);
@@ -1353,6 +1506,10 @@ void FDreamPipelineGPU::FPrepared::Append(FRHICommandListImmediate& Cmd, FRDGBui
                     DreamGraph::FMeshWrite Write{Mesh, &Out, Resources.Buf.FindChecked(Out.Positions),
                         Resources.Buf.FindChecked(Out.Normals), Resources.Buf.FindChecked(Out.Indices),
                         Resources.Buf.FindChecked(Out.IndexCount), Storage.CounterOffsets.FindRef(Out.IndexCount)};
+                    // Vertices and tangents are independent of index count. An
+                    // increased count still needs the newly visible indices.
+                    Write.bIndicesOnly = Mesh->Matches(Out) && !MeshWrites.Contains(Out.Positions)
+                        && !MeshWrites.Contains(Out.Normals);
                     if (Final) Final->Meshes.Add(MoveTemp(Write));
                     else Write.Publish(Graph);
                 }

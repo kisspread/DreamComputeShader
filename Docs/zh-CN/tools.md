@@ -73,3 +73,11 @@ Windows D3D12 下运行 All 预设，在 DreamComputeShader.Pages.Scale 中查�
 Windows D3D12 上运行 DreamComputeShader.Pages.Scale。DCS_SUBMIT 记录同一进程内交替测得的两条路径，预热三轮后各采样 15 次。cpu_game 是游戏线程打包与提交，cpu_render_span 是渲染线程两条标记命令间的耗时，gpu_queue 是 GPU 队列时间戳区间，cpu_to_gpu_complete 是从开始提交到测试栅栏完成的墙钟时间。后三项都可能包含等待，四项存在重叠，不能相加。
 
 开发测试编辑器可以用 -DcsJobsPerGraph=32 改变每张图的实例上限，范围 1 到 256。-DcsGraphTimes 额外回放七轮，在每张图前后加时间戳。DCS_GRAPHS 报告图数量与各图耗时之和，排除了图与图之间的空隙，额外的标记会影响很小的图。
+
+## 同构 Kernel 跨实例合并派发
+
+继续使用 ExecuteTogether 即可启用自动合并。让同一编译模板创建的实例相邻提交，可以提高命中率。D3D12 下，同一程序、同一末尾直接计算步骤、同一范围大小的内联缓冲计算可按 2、4 或 8 个实例合并。派发的 Z 维选择不同实例，原程序仍看到原来的线程编号、起点、范围、标量参数和缓冲视图。首次命中可能需要编译额外的着色器变体，之后复用。
+
+不满一组的尾部、外部 HLSL 入口、间接调度、纹理和采样器、异步事件、混合读写计数页或变体不可用时沿用原路径。更早的步骤保留原有顺序。PC D3D12 SM6 还可以独立合并网格发布，每次最多三个相同规格、绘制参数布局兼容的网格。顶点和法线未变化时，每次最多八个网格只更新索引与绘制命令。外部 HLSL 生成的网格也能使用发布优化。
+
+开发编辑器运行 DreamComputeShader.Pages.Scale，加 -DcsFusionPair -DcsGraphTimes 在同一进程交替比较已批量提交但未合并派发的路径和自动合并路径。DCS_SUBMIT 记录耗时，DCS_FUSION 记录派发次数，DCS_GRAPHS 记录额外回放的图内时间。默认只改变计数，另加 -DcsFullMesh 会逐实例更新 8,192 个顶点和法线。-DcsNoMeshFusion 关闭网格合并，-DcsNoFusion 同时关闭两项。计时排除首次编译和最终光栅化。

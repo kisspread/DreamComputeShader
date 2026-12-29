@@ -1,0 +1,48 @@
+#include "/Engine/Public/Platform.ush"
+#include "PackTriangles.ush"
+
+uint VertexCapacity;
+uint IndexCapacity;
+#if DCS_INLINE_DRAW_ARGS
+#define DCS_TARGET(S) RWBuffer<uint> S##_Target;
+#define DCS_ARGS(S) S##_Target
+#else
+RWBuffer<uint> Commands;
+#define DCS_TARGET(S)
+#define DCS_ARGS(S) Commands
+#endif
+
+#define DCS_INDEX(S) \
+    uint S##_Base; \
+    StructuredBuffer<uint> S##_Indices; \
+    StructuredBuffer<uint> S##_Count; \
+    RWBuffer<uint> S##_Faces; \
+    DCS_TARGET(S)
+
+DCS_INDEX(A)
+DCS_INDEX(B)
+DCS_INDEX(C)
+DCS_INDEX(D)
+DCS_INDEX(E)
+DCS_INDEX(F)
+DCS_INDEX(G)
+DCS_INDEX(H)
+
+#define DCS_PACK(S) DcsPackIndices(Tid.x, VertexCapacity, IndexCapacity, S##_Base, \
+    S##_Indices, S##_Count, S##_Faces, DCS_ARGS(S))
+
+[numthreads(64,1,1)]
+void Main(uint3 Tid : SV_DispatchThreadID)
+{
+    switch (Tid.z)
+    {
+        case 0: DCS_PACK(A); break;
+        case 1: DCS_PACK(B); break;
+        case 2: DCS_PACK(C); break;
+        case 3: DCS_PACK(D); break;
+        case 4: DCS_PACK(E); break;
+        case 5: DCS_PACK(F); break;
+        case 6: DCS_PACK(G); break;
+        case 7: DCS_PACK(H); break;
+    }
+}

@@ -28,7 +28,7 @@ FString EscapedFilename(FString Path)
     return Path;
 }
 
-FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Kernel, bool bIndirect, bool bGroupCount)
+FString RecordSource(const FDreamPipelinePlan& Plan)
 {
     FString Text = TEXT("struct DreamInstance { float4 Position; float4 Rotation; float4 Scale; };\n");
     for (const auto& Record : Plan.Records)
@@ -38,6 +38,20 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
             Text += HlslType(Field.Type) + TEXT(" ") + Field.Name.ToString() + TEXT(";\n");
         Text += TEXT("};\n");
     }
+    return Text;
+}
+
+static FString DirectBody()
+{
+    return TEXT("if (any(DcsTid >= DcsExtent.xyz)) return;\n")
+        TEXT("uint DcsLinear = DcsTid.x + DcsExtent.x * (DcsTid.y + DcsExtent.y * DcsTid.z);\n")
+        TEXT("if (DcsLinear >= ActiveCount) return;\n")
+        TEXT("uint3 Id = DcsTid + DcsOrigin.xyz; uint2 Cell = Id.xy; uint Index = Id.x + DcsOrigin.w * (Id.y + DcsExtent.y * Id.z);\n");
+}
+
+FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Kernel, bool bIndirect, bool bGroupCount)
+{
+    FString Text = RecordSource(Plan);
     Text += TEXT("cbuffer DreamGlobals { uint4 DcsOrigin : packoffset(c0); uint4 DcsExtent : packoffset(c1);\n");
     int32 Param = 2;
     for (const FDreamKernelPort& Port : Kernel.Ports)
@@ -67,11 +81,7 @@ FString InlineSource(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& Ker
     if (bGroupCount)
         Text += FString::Printf(TEXT("uint3 Id=DcsTid; uint2 Cell=Id.xy; uint Index=GroupId.x*%du+GroupLane;\n"),
             Kernel.Threads.X * Kernel.Threads.Y * Kernel.Threads.Z);
-    else Text += TEXT("if (any(DcsTid >= DcsExtent.xyz)) return;\n")
-        TEXT("uint DcsLinear = DcsTid.x + DcsExtent.x * (DcsTid.y + DcsExtent.y * DcsTid.z);\n")
-            TEXT("if (DcsLinear >= ActiveCount) return;\n")
-                TEXT("uint3 Id = DcsTid + DcsOrigin.xyz; uint2 Cell = Id.xy; uint Index = Id.x + DcsOrigin.w * (Id.y + "
-                     "DcsExtent.y * Id.z);\n");
+    else Text += DirectBody();
     Text += FString::Printf(TEXT("#line %d \"%s\"\n"), Kernel.SourceLine, *EscapedFilename(Kernel.SourceFile));
     Text += Kernel.Source + TEXT("\n}\n");
     return Text;
@@ -218,6 +228,104 @@ bool MakeStage(const FDreamPipelinePlan& Plan, const FDreamKernelDecl& K, bool b
     }
     Out.bUsesGPUCount = bIndirect;
     return true;
+}
+
+TSharedPtr<const FFusedKernel> MakeFusedKernel(const FDreamPipelinePlan& Plan, const FDreamPassDecl& Pass,
+                                              const FStage& Stage)
+{
+    check(IsInGameThread());
+    const auto& K = *Plan.FindKernel(Pass.Kernel);
+    if (K.bExternal || Stage.bUsesGPUCount || K.Threads.Z != 1 || !Stage.Reflection.Samplers.IsEmpty() ||
+        K.Source.Contains(TEXT("#")) || K.Source.Contains(TEXT("DcsPacked"))) return nullptr;
+
+    int32 Reads = 0, Writes = 0;
+    bool bReadsCount = false, bWritesCount = false;
+    for (const auto& Port : K.Ports)
+    {
+        if (Port.Access == EDreamPortAccess::Param) continue;
+        if (IsTexture(Port.Kind)) return nullptr;
+        const auto* Resource = Plan.FindResource(Pass.Bindings.FindChecked(Port.Name));
+        const bool bCount = Resource->Kind == EDreamResourceKind::Counter;
+        if (bCount && Resource->Life == EDreamResourceLife::Temp) return nullptr;
+        if (Port.Access == EDreamPortAccess::Read) { ++Reads; bReadsCount |= bCount; }
+        else { ++Writes; bWritesCount |= bCount; }
+    }
+    // Keep mixed SRV/UAV counter pages on the snapshot path.
+    if (!Writes || (bReadsCount && bWritesCount)) return nullptr;
+    int32 Width = 8;
+    while (Width > 1 && (Width * Writes > FMath::Min(16, GRHIGlobals.MaxSimultaneousUAVs) ||
+           Width * Reads > MaxBindings || Width * Stage.ConstantBytes > 65536)) Width /= 2;
+    if (Width < 2) return nullptr;
+
+    // Use ordinary named bindings, not descriptor arrays. DXC can strip unused
+    // ports; build the CPU binding table from its actual reflected slots.
+    auto Result = MakeShared<FFusedKernel>();
+    Result->Lanes.SetNum(Width);
+    Result->Words = Stage.ConstantBytes / 4;
+    const int32 Vectors = Stage.ConstantBytes / 16;
+    FString Source = RecordSource(Plan);
+    Source += FString::Printf(TEXT("cbuffer DreamGlobals { uint4 DcsPackedData[%d]; };\n"), Width * Vectors);
+    FString Signature = TEXT("void DcsPackedBody(uint3 DcsTid, uint4 DcsOrigin, uint4 DcsExtent");
+    TArray<FString> Calls;
+    Calls.SetNum(Width);
+    struct FSlot { int32 Lane; FName Resource; bool bWrite; };
+    TMap<FString,FSlot> Bindings;
+    for (int32 Lane = 0; Lane < Width; ++Lane)
+        Calls[Lane] = FString::Printf(TEXT("case %d: DcsPackedBody(uint3(DcsPackedTid.xy,0),DcsPackedData[%d],DcsPackedData[%d]"),
+            Lane, Lane*Vectors, Lane*Vectors+1);
+    int32 Param = 2;
+    for (const auto& Port : K.Ports)
+    {
+        const bool bParam = Port.Access == EDreamPortAccess::Param;
+        const bool bWrite = Port.Access != EDreamPortAccess::Read;
+        const FString Type = bParam ? Port.ElementType :
+            FString::Printf(TEXT("%sStructuredBuffer<%s>"), bWrite ? TEXT("RW") : TEXT(""), *HlslType(Port.ElementType));
+        Signature += TEXT(", ") + Type + TEXT(" ") + Port.Name.ToString();
+        for (int32 Lane = 0; Lane < Width; ++Lane)
+        {
+            if (bParam)
+            {
+                const TCHAR* Cast = Port.ElementType == TEXT("float") ? TEXT("asfloat") :
+                                    Port.ElementType == TEXT("int") ? TEXT("asint") : TEXT("uint");
+                Calls[Lane] += FString::Printf(TEXT(",%s(DcsPackedData[%d].x)"), Cast, Lane*Vectors+Param);
+            }
+            else
+            {
+                const FString Name = FString::Printf(TEXT("DcsPacked%d_%s"), Lane, *Port.Name.ToString());
+                Source += Type + TEXT(" ") + Name + TEXT(";\n");
+                Calls[Lane] += TEXT(",") + Name;
+                Bindings.Add(Name, FSlot{Lane,Pass.Bindings.FindChecked(Port.Name),bWrite});
+            }
+        }
+        if (bParam) ++Param;
+    }
+    Source += Signature + TEXT(") {\nuint ActiveCount=DcsExtent.w;\n") + DirectBody();
+    Source += FString::Printf(TEXT("#line %d \"%s\"\n"), K.SourceLine,*EscapedFilename(K.SourceFile));
+    Source += K.Source + TEXT("\n}\n");
+    Source += FString::Printf(TEXT("[numthreads(%d,%d,1)] void DcsPackedMain(uint3 DcsPackedTid:SV_DispatchThreadID) {\nswitch (DcsPackedTid.z) {\n"),
+        Stage.Threads.X,Stage.Threads.Y);
+    for (const auto& Call : Calls) Source += Call + TEXT(");break;\n");
+    Source += TEXT("}}\n");
+
+    FCompushadyResourceBindings Ref;
+    FIntVector Threads;
+    FString Error;
+    Result->Shader = Compushady::Utils::CreateComputeShaderFromHLSL(Source,TEXT("DcsPackedMain"),Ref,Threads,Error);
+    if (!Result->Shader || Threads != Stage.Threads || Ref.CBVs.Num()!=1 || Ref.CBVs[0].SlotIndex!=0 ||
+        !Ref.Samplers.IsEmpty()) return nullptr;
+    for (int32 Mode=0;Mode<2;++Mode)
+    {
+        const auto& Views = Mode ? Ref.UAVs : Ref.SRVs;
+        for (const auto& View : Views)
+        {
+            const auto* Binding = Bindings.Find(View.Name);
+            if (!Binding || Binding->bWrite != (Mode!=0) || View.SlotIndex < 0 || View.SlotIndex >= Views.Num())
+                return nullptr;
+            Result->Lanes[Binding->Lane].Bindings.Add({Binding->Resource,View.SlotIndex,Binding->bWrite});
+        }
+    }
+    Result->Layout = RHICreateUniformBufferLayout(FRHIUniformBufferLayoutInitializer(TEXT("DcsPackedGlobals"),Width*Stage.ConstantBytes));
+    return Result;
 }
 
 bool CreateHelpers(FHelpers& Out, FString& Error)

@@ -1,0 +1,46 @@
+uint PackSnorm(float3 axis)
+{
+    uint3 b = uint3(int3(round(clamp(axis, -1, 1) * 127))) & 255;
+    return b.x | (b.y << 8) | (b.z << 16) | 0x7f000000u;
+}
+
+void DcsPackIndices(uint i, uint VertexCapacity, uint IndexCapacity, uint DrawBase,
+    StructuredBuffer<uint> SourceIndices, StructuredBuffer<uint> SourceCount,
+    RWBuffer<uint> DrawIndices, RWBuffer<uint> Commands)
+{
+    uint faces = min(SourceCount[0], IndexCapacity) / 3u;
+    if (i == 0) {
+        Commands[DrawBase + 0] = faces * 3u;
+        Commands[DrawBase + 1] = 1;
+        Commands[DrawBase + 2] = Commands[DrawBase + 3] = Commands[DrawBase + 4] = 0;
+    }
+    if (i < faces) {
+        uint offset = i*3u;
+        uint3 tri = uint3(SourceIndices[offset], SourceIndices[offset+1], SourceIndices[offset+2]);
+        if (any(tri >= VertexCapacity)) tri=0;
+        DrawIndices[offset]=tri.x;
+        DrawIndices[offset+1]=tri.y;
+        DrawIndices[offset+2]=tri.z;
+    }
+}
+
+void DcsPackVertex(uint i, uint VertexCapacity, uint IndexCapacity, uint DrawBase,
+    StructuredBuffer<float4> SourcePositions, StructuredBuffer<float4> SourceNormals,
+    StructuredBuffer<uint> SourceIndices, StructuredBuffer<uint> SourceCount,
+    RWBuffer<float> DrawPositions, RWBuffer<uint> DrawTangents, RWBuffer<float2> DrawUVs,
+    RWBuffer<uint> DrawIndices, RWBuffer<uint> Commands)
+{
+    DcsPackIndices(i, VertexCapacity, IndexCapacity, DrawBase, SourceIndices, SourceCount, DrawIndices, Commands);
+    if (i < VertexCapacity) {
+        float4 p = SourcePositions[i];
+        float4 n = SourceNormals[i];
+        float3 z = dot(n.xyz,n.xyz)>1.e-12 ? normalize(n.xyz) : float3(0,0,1);
+        float3 x = normalize(cross(abs(z.z)<.85 ? float3(0,0,1) : float3(0,1,0),z));
+        DrawPositions[i*3] = p.x;
+        DrawPositions[i*3+1] = p.y;
+        DrawPositions[i*3+2] = p.z;
+        DrawTangents[i*2] = PackSnorm(x);
+        DrawTangents[i*2+1] = PackSnorm(z);
+        DrawUVs[i] = float2(p.w,n.w);
+    }
+}

@@ -28,6 +28,16 @@ bool FDreamPageCosts::RunTest(const FString&)
             threads=(1,1,1); param Key:uint; write N:counter; write M:counter;
             hlsl="""N[0]=Key%129; M[0]=3*(Key%5);""";
         }
+        hlslfun Geometry {
+            threads=(64,1,1); param Key:uint; write N:counter; write M:counter;
+            write P:buffer<float4>; write Normal:buffer<float4>;
+            hlsl="""
+                P[Index]=float4(Index,Key,Index%127,0);
+                Normal[Index]=float4(0,0,1,0);
+                if (Index==0) {N[0]=Key%129; M[0]=3*(Key%5);}
+            """;
+        }
+        on init {pass Full {run=Geometry; over=elements(Points); Key=Tag; N=Live; M=Used; P=Points; Normal=Normals;}}
         on tick {pass Counts {run=SetCounts; over=one; Key=Tag; N=Live; M=Used;}}
         output Crowd=instances(Agent,Rows,Live);
         output Wall=triangle_mesh(Stone,Points,Normals,Indices,Used);
@@ -43,7 +53,7 @@ bool FDreamPageCosts::RunTest(const FString&)
     TArray<TSharedPtr<FDreamPipelineRenderState,ESPMode::ThreadSafe>> States;
     TArray<TSharedRef<FDreamSceneOutputHistory,ESPMode::ThreadSafe>> Outputs;
     FDreamPipelineInvocation Tick;
-    Tick.Trigger=TEXT("tick");
+    Tick.Trigger=FParse::Param(FCommandLine::Get(),TEXT("DcsFullMesh")) ? TEXT("init") : TEXT("tick");
     auto Submit=[&](int32 Index)
     {
         Tick.Scalars.Add(TEXT("Tag"),Index);
@@ -102,11 +112,6 @@ bool FDreamPageCosts::RunTest(const FString&)
             }
             return true;
         };
-        auto RunIndividual=[&]()
-        {
-            for (int32 N=0;N<Count;++N) if (!Submit(N)) return false;
-            return true;
-        };
         auto RunTogether=[&]()
         {
             TArray<FDreamPipelineCall> Calls;
@@ -118,13 +123,26 @@ bool FDreamPageCosts::RunTest(const FString&)
             }
             return FDreamPipelineGPU::ExecuteTogether(MoveTemp(Calls),Error);
         };
+        const bool bFusionPair=FParse::Param(FCommandLine::Get(),TEXT("DcsFusionPair"));
+        const TCHAR* ControlName=bFusionPair ? TEXT("unfused") : TEXT("individual");
+        const TCHAR* NewName=bFusionPair ? TEXT("fused") : TEXT("together");
+        auto RunControl=[&]()
+        {
+            if (bFusionPair)
+            {
+                TGuardValue<bool> Guard(DreamSubmitTrace::bControl,true);
+                return RunTogether();
+            }
+            for (int32 N=0;N<Count;++N) if (!Submit(N)) return false;
+            return true;
+        };
         for (int32 Sample=-3;Sample<15;++Sample)
         {
             if (Sample&1)
             {
-                if (!Measure(Sample,Together,RunTogether) || !Measure(Sample,Individual,RunIndividual)) return false;
+                if (!Measure(Sample,Together,RunTogether) || !Measure(Sample,Individual,RunControl)) return false;
             }
-            else if (!Measure(Sample,Individual,RunIndividual) || !Measure(Sample,Together,RunTogether)) return false;
+            else if (!Measure(Sample,Individual,RunControl) || !Measure(Sample,Together,RunTogether)) return false;
         }
 
         auto Report=[&](const TCHAR* Path, FSampleSet& Times)
@@ -140,8 +158,8 @@ bool FDreamPageCosts::RunTest(const FString&)
             Series(TEXT("gpu_queue"),Times.Queue);
             Series(TEXT("cpu_to_gpu_complete"),Times.Completion);
         };
-        Report(TEXT("individual"),Individual);
-        Report(TEXT("together"),Together);
+        Report(ControlName,Individual);
+        Report(NewName,Together);
         // Extra marker passes perturb small graphs. Keep them opt-in and report separately.
         if (FParse::Param(FCommandLine::Get(),TEXT("DcsGraphTimes")))
         {
@@ -154,9 +172,11 @@ bool FDreamPageCosts::RunTest(const FString&)
                 Markers.Reserve(Count*2);
                 ENQUEUE_RENDER_COMMAND(DcsEnableTrace)([&Markers](FRHICommandListImmediate&)
                 {
+                    DreamSubmitTrace::Single=DreamSubmitTrace::Fused=0;
+                    DreamSubmitTrace::Pack=DreamSubmitTrace::Clamp=0;
                     DreamSubmitTrace::Queries=&Markers;
                 });
-                const bool Good=Mode ? RunTogether() : RunIndividual();
+                const bool Good=Mode ? RunTogether() : RunControl();
                 ENQUEUE_RENDER_COMMAND(DcsReadTrace)([&Markers,&Intervals,&Graphs,Mode](FRHICommandListImmediate& Cmd)
                 {
                     DreamSubmitTrace::Queries=nullptr;
@@ -175,13 +195,16 @@ bool FDreamPageCosts::RunTest(const FString&)
                 });
                 FlushRenderingCommands();
                 if (!Good) {AddError(Error);return false;}
+                if (Trial==6)
+                    AddInfo(FString::Printf(TEXT("DCS_FUSION n=%d path=%s original=%d combined=%d meshes=%d clamps=%d"),Count,Mode?NewName:ControlName,
+                        DreamSubmitTrace::Single,DreamSubmitTrace::Fused,DreamSubmitTrace::Pack,DreamSubmitTrace::Clamp));
             }
             for (int32 Mode=0;Mode<2;++Mode)
             {
                 if (!TestEqual(TEXT("Graph timestamp replays"),Intervals[Mode].Num(),7)) return false;
                 Intervals[Mode].Sort();
                 AddInfo(FString::Printf(TEXT("DCS_GRAPHS n=%d path=%s graphs=%d gpu_sum_us=%.1f"),
-                    Count,Mode?TEXT("together"):TEXT("individual"),Graphs[Mode],Intervals[Mode][3]));
+                    Count,Mode?NewName:ControlName,Graphs[Mode],Intervals[Mode][3]));
             }
         }
         // Overwrite every count with a different value, then restore them only via the group path.

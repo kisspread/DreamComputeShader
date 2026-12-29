@@ -12,6 +12,7 @@ struct FMeshWrite
     const FDreamTriangleMeshOutputDecl* Output;
     FRDGBufferRef Positions, Normals, Indices, Count;
     uint32 Offset;
+    bool bIndicesOnly = false;
 
     void Publish(FRDGBuilder& Graph) const
     {
@@ -33,6 +34,6 @@ struct FGroupOutputs
 
     FRDGBufferUAVRef Writer(FRDGBuilder& Graph, FRDGBufferRef Buffer);
     void AddLimit(FRDGBufferRef Buffer, uint32 Offset, uint32 Limit);
-    void Publish(FRDGBuilder& Graph);
+    void Publish(FRDGBuilder& Graph, bool bCombine);
 };
 }

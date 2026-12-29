@@ -1,0 +1,38 @@
+#include "/Engine/Public/Platform.ush"
+#include "PackTriangles.ush"
+
+uint VertexCapacity;
+uint IndexCapacity;
+#define DCS_STREAM(S) \
+    uint S##_Base; \
+    StructuredBuffer<float4> S##_Points; \
+    StructuredBuffer<float4> S##_Normals; \
+    StructuredBuffer<uint> S##_Indices; \
+    StructuredBuffer<uint> S##_Count; \
+    RWBuffer<float> S##_Positions; \
+    RWBuffer<uint> S##_Tangents; \
+    RWBuffer<float2> S##_UVs; \
+    RWBuffer<uint> S##_Faces;
+
+DCS_STREAM(A)
+DCS_STREAM(B)
+DCS_STREAM(C)
+
+#if DCS_INLINE_DRAW_ARGS
+#define DCS_ARGS(S) S##_Tangents
+#else
+RWBuffer<uint> Commands;
+#define DCS_ARGS(S) Commands
+#endif
+
+#define DCS_PACK(S) DcsPackVertex(Tid.x, VertexCapacity, IndexCapacity, S##_Base, \
+    S##_Points, S##_Normals, S##_Indices, S##_Count, \
+    S##_Positions, S##_Tangents, S##_UVs, S##_Faces, DCS_ARGS(S))
+
+[numthreads(64,1,1)]
+void Main(uint3 Tid : SV_DispatchThreadID)
+{
+    if (Tid.z == 0) { DCS_PACK(A); }
+    else if (Tid.z == 1) { DCS_PACK(B); }
+    else { DCS_PACK(C); }
+}

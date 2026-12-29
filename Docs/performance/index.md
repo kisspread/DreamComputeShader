@@ -45,6 +45,16 @@ Pages.Scale alternates individual and grouped submissions of the same instances.
 
 In a development test editor, -DcsJobsPerGraph=32 overrides the graph cap (1 to 256). -DcsGraphTimes enables seven additional diagnostic replays. DCS_GRAPHS sums timestamp pairs inside the graphs to exclude inter-graph gaps. The extra marker passes influence these numbers, especially for very small graphs.
 
+## Fusing identical kernels
+
+ExecuteTogether can combine consecutive instances of a compiled program on D3D12. The last direct inline pass must match by program, pass and extent. The input and thread-group Z dimensions must be one. DCS generates an optional variant on the first qualifying group, retains it with the compiled program, and uses dispatch Z to select a set of independent buffer views and constants. The user kernel sees its original local IDs, origin, extent and scalar parameters. Keep like instances adjacent. Reuse a compiled template through CreateInstance or LoadSharedFile to avoid redundant variants.
+
+The width is 2, 4 or 8 according to binding and constant limits. Partial groups use the original kernel. The same fallback covers external entries, indirect work, textures, samplers, events, mixed counter reads and writes and unsupported variants. Earlier passes keep their original order. Variant creation can add a first-use compilation cost. Existing Execute calls remain immediate and ExecuteBatch keeps its per-instance sequencing.
+
+On PC D3D12 SM6 the publication stage separately groups three compatible meshes. They must have matching capacities and the same command page or all use inline arguments. Up to eight compatible meshes can publish just indices and commands when vertex data is unchanged. A newly allocated mesh, changed position or normal stream, or a different source binding requires a full publication. The fallback shader also handles wrapped dispatches. This publication optimization applies even when the producer uses external HLSL.
+
+To reproduce the A/B comparison run DreamComputeShader.Pages.Scale with -DcsFusionPair -DcsGraphTimes. Both paths use ExecuteTogether, the same data and the same graph limits. DCS_FUSION records kernel, mesh and clamp dispatch counts. -DcsFullMesh adds vertex and normal writes for all 8,192 vertices per instance. Without that flag the stress case changes only counts. -DcsNoMeshFusion disables grouped mesh publication for attribution, and -DcsNoFusion disables both optimizations in development tests. CPU render spans include waits, GPU queue spans include submission gaps, and the diagnostic graph sums include the overhead of the extra timestamps. Compare warm measurements separately from first-use compilation.
+
 ## Workload checklist
 
 - A stable source should trigger zero background reparses. ExternalFileWatch exercises an actual HLSL edit. SharedSource checks one build across 100 instances and rollback on failure.
