@@ -445,6 +445,8 @@ public:
             Problem=TEXT("RoadMesh.dcomp 与当前路网版本不匹配");
             return false;
         }
+        TArray<FDreamPipelineCall> Calls;
+        Calls.Reserve(Schedule.Runs.Num());
         TSet<const FRun*> Used;
         for(const FWork& Chunk:Schedule.Runs)
         {
@@ -466,9 +468,10 @@ public:
             auto New=MakeShared<FRun>();
             New->Signature=Hash;
             New->Program=Program.CreateInstance();
-            if(!New->Program.Execute(Chunk.Prepare(),Problem))return false;
+            Calls.Emplace(New->Program,Chunk.Prepare());
             Runs.Add(New);
         }
+        if(!FDreamPipelineGPU::ExecuteTogether(MoveTemp(Calls),Problem))return false;
         for(int I=0;I<Runs.Num();++I)
             if(!Runs[I]->Mesh.IsValid()) Runs[I]->Publish(Terrain,Schedule.Runs[I]);
         return true;

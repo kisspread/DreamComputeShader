@@ -1,0 +1,13 @@
+#include "/Engine/Public/Platform.ush"
+
+uint NumLimits;
+StructuredBuffer<uint2> Limits;
+RWStructuredBuffer<uint> Counters;
+
+[numthreads(64, 1, 1)]
+void Main(uint3 Id : SV_DispatchThreadID)
+{
+    if (Id.x >= NumLimits) return;
+    uint2 Entry = Limits[Id.x];
+    Counters[Entry.x] = min(Counters[Entry.x], Entry.y);
+}

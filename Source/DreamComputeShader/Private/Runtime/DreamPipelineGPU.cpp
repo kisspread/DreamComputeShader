@@ -1,6 +1,11 @@
 #include "DreamPipelineGPU.h"
 #include "DreamComputeCache.h"
 #include "Runtime/DreamDataPages.h"
+#include "Runtime/DreamPipelineGroup.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/DreamSubmitTrace.h"
+#endif
+#include "Misc/CommandLine.h"
 #include "Scene/DreamTriangleMeshBuffers.h"
 
 #include "Backends/DreamComputeBackend.h"
@@ -674,7 +679,7 @@ FUniformBufferRHIRef BindConstants(const FDreamPipelinePlan& Plan, const FDreamP
 }
 
 void RunStage(FRDGBuilder& Graph, FResources& Resources, FDispatchTable& Dispatch, const FDreamCompiledGraph& Program, const FWork& W,
-              const TMap<FName, double>& Scalars)
+              const TMap<FName, double>& Scalars, FGroupOutputs* Final)
 {
     const auto& Pass = Program.Plan.Passes[W.PassIndex];
     const auto& Stage = Program.Stages.FindChecked(StageKey(Pass.Kernel, !W.Counter.IsNone(), Pass.Domain.Kind));
@@ -721,9 +726,10 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, FDispatchTable& Dispatc
             Params->TexOut[S.SlotIndex] = Graph.CreateUAV(*Tex);
         else
         {
-            Params->BufOut[S.SlotIndex] = Graph.CreateUAV(Resources.Buf.FindChecked(Resource));
-            if (const auto* View = Resources.Storage.CounterViews.Find(Resource))
-                CounterViews.Emplace(S.SlotIndex, *View);
+            const auto* View = Resources.Storage.CounterViews.Find(Resource);
+            Params->BufOut[S.SlotIndex] = (Final && View) ? Final->Writer(Graph, Resources.Counters)
+                : Graph.CreateUAV(Resources.Buf.FindChecked(Resource));
+            if (View) CounterViews.Emplace(S.SlotIndex, *View);
             const auto* R = Program.Plan.FindResource(Resource);
             if (R->Kind == EDreamResourceKind::Counter && !R->CounterFor.IsNone())
                 ClampAfter.AddUnique(R);
@@ -795,8 +801,13 @@ void RunStage(FRDGBuilder& Graph, FResources& Resources, FDispatchTable& Dispatc
     for (const auto* R : ClampAfter)
     {
         Dispatch.Invalidate(R->Name);
-        ClampCount(Graph, Resources.Buf.FindChecked(R->Name), Program.Plan.FindResource(R->CounterFor)->Capacity,
-                   Program.Helpers, Resources.Storage.CounterViews.FindRef(R->Name));
+        const int32 Limit = Program.Plan.FindResource(R->CounterFor)->Capacity;
+        const uint32* Offset = Resources.Storage.CounterOffsets.Find(R->Name);
+        if (Final && Offset)
+            Final->AddLimit(Resources.Counters, *Offset, Limit);
+        else
+            ClampCount(Graph, Resources.Buf.FindChecked(R->Name), Limit, Program.Helpers,
+                       Resources.Storage.CounterViews.FindRef(R->Name));
     }
 }
 } // namespace DreamGraph
@@ -910,23 +921,12 @@ struct FDreamGraphEventQueue : TSharedFromThis<FDreamGraphEventQueue, ESPMode::T
     }
 };
 
-bool FDreamPipelineGPU::Execute(const FDreamPipelineInvocation& In, FString& Error)
+// The render command owns all inputs. No pipeline object or game-thread
+// container needs to survive submission, and each job has its own dispatch cache.
+struct FDreamPipelineGPU::FPrepared
 {
-    TArray<FDreamPipelineInvocation> Batch;
-    Batch.Add(In);
-    return ExecuteBatch(MoveTemp(Batch), Error);
-}
-
-bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocations, FString& Error)
-{
-    check(IsInGameThread());
-    Error.Reset();
-    if (!Program)
-    {
-        Error = TEXT("No compiled graph");
-        return false;
-    }
-    const auto& Plan = Program->Plan;
+    TSharedPtr<const FDreamCompiledGraph, ESPMode::ThreadSafe> P;
+    TSharedPtr<FDreamPipelineRenderState, ESPMode::ThreadSafe> StateRef;
     struct FSubmission
     {
         TMap<FName, FTextureRenderTargetResource*> External;
@@ -938,6 +938,135 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
     };
     TArray<FSubmission> Batch;
     TArray<FDreamGraphEventRef> Requests;
+
+    void Append(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph, DreamGraph::FGroupOutputs* Group = nullptr);
+};
+
+bool FDreamPipelineGPU::Execute(const FDreamPipelineInvocation& In, FString& Error)
+{
+    TArray<FDreamPipelineInvocation> Batch;
+    Batch.Add(In);
+    return ExecuteBatch(MoveTemp(Batch), Error);
+}
+
+bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocations, FString& Error)
+{
+    check(IsInGameThread());
+    Error.Reset();
+    FPrepared Job;
+    if (!Prepare(Invocations, Job, Error)) return false;
+    if (Job.Batch.IsEmpty()) return true;
+    Accept(Job);
+    ENQUEUE_RENDER_COMMAND(DcsExecute)([Job = MoveTemp(Job)](FRHICommandListImmediate& Cmd) mutable
+    {
+        FRDGBuilder Graph(Cmd);
+#if WITH_DEV_AUTOMATION_TESTS
+        DreamSubmitTrace::Stamp(Graph);
+#endif
+        Job.Append(Cmd, Graph);
+#if WITH_DEV_AUTOMATION_TESTS
+        DreamSubmitTrace::Stamp(Graph);
+#endif
+        Graph.Execute();
+    });
+    return true;
+}
+
+bool FDreamPipelineGPU::ExecuteTogether(TArray<FDreamPipelineCall> Calls, FString& Error)
+{
+    check(IsInGameThread());
+    Error.Reset();
+    if (Calls.IsEmpty()) return true;
+    TSet<const FDreamPipelineRenderState*> Seen;
+    Seen.Reserve(Calls.Num());
+    TArray<FPrepared> Jobs;
+    Jobs.Reserve(Calls.Num());
+    for (int32 I = 0; I < Calls.Num(); ++I)
+    {
+        auto& Call = Calls[I];
+        auto* Owner = Call.Pipeline;
+        bool bDuplicate = false;
+        if (Owner && Owner->State) Seen.Add(Owner->State.Get(), &bDuplicate);
+        if (!Owner || !Owner->State || bDuplicate)
+        {
+            Error = FString::Printf(TEXT("ExecuteTogether[%d] requires a distinct, valid pipeline instance"), I);
+            return false;
+        }
+        if (!Owner->Prepare(MakeArrayView(&Call.Invocation, 1), Jobs.AddDefaulted_GetRef(), Error))
+        {
+            Error = FString::Printf(TEXT("ExecuteTogether[%d]: %s"), I, *Error);
+            return false;
+        }
+    }
+    // A rejected call must not consume event capacity, publish a partial mesh,
+    // or replace any participant's last successful submission.
+    for (int32 I = 0; I < Calls.Num(); ++I) Calls[I].Pipeline->Accept(Jobs[I]);
+
+    ENQUEUE_RENDER_COMMAND(DcsExecuteTogether)([Jobs = MoveTemp(Jobs)](FRHICommandListImmediate& Cmd) mutable
+    {
+        // Bound graph handles and concurrent scratch allocations. A large job
+        // runs alone. The next graph starts only after the previous one is submitted.
+        int32 MaxJobs = 256;
+#if WITH_DEV_AUTOMATION_TESTS
+        FParse::Value(FCommandLine::Get(), TEXT("DcsJobsPerGraph="), MaxJobs);
+        MaxJobs = FMath::Clamp(MaxJobs, 1, 256);
+#endif
+        constexpr int64 ScratchBudget = 64LL * 1024 * 1024;
+        constexpr int64 GraphBudget = 8192;
+        int32 First = 0;
+        while (First < Jobs.Num())
+        {
+            int32 End = First;
+            int64 Scratch = 0, Weight = 0;
+            do
+            {
+                const auto& Job = Jobs[End];
+                const auto& Item = Job.Batch[0];
+                const auto& Plan = Job.P->Plan;
+                int64 Bytes = 0;
+                for (const auto& R : Plan.Resources)
+                    if (R.Life == EDreamResourceLife::Temp)
+                        Bytes += DreamGraph::IsTexture(R.Kind)
+                            ? int64(R.Size.X) * R.Size.Y * FMath::Max(1,R.Layers) * 16
+                            : Align(int64(R.Stride) * R.Capacity, int64(65536));
+                for (const auto& Upload : Item.Uploads) Bytes += Upload.Bytes.Num();
+                const int64 Units = Plan.Resources.Num() + Item.Work.Num() * 8LL +
+                    Item.Uploads.Num() + Plan.TriangleMeshOutputs.Num() * 8LL;
+                if (End > First && (Scratch + Bytes > ScratchBudget || Weight + Units > GraphBudget)) break;
+                Scratch += Bytes;
+                Weight += Units;
+                ++End;
+            } while (End < Jobs.Num() && End - First < MaxJobs);
+
+            FRDGBuilder Graph(Cmd);
+#if WITH_DEV_AUTOMATION_TESTS
+            DreamSubmitTrace::Stamp(Graph);
+#endif
+            DreamGraph::FGroupOutputs Outputs;
+            auto* Group = End - First > 1 ? &Outputs : nullptr;
+            for (; First < End; ++First) Jobs[First].Append(Cmd, Graph, Group);
+            Outputs.Publish(Graph);
+#if WITH_DEV_AUTOMATION_TESTS
+            DreamSubmitTrace::Stamp(Graph);
+#endif
+            Graph.Execute();
+        }
+    });
+    return true;
+}
+
+bool FDreamPipelineGPU::Prepare(TArrayView<FDreamPipelineInvocation> Invocations, FPrepared& Output, FString& Error) const
+{
+    if (!Program)
+    {
+        Error = TEXT("No compiled graph");
+        return false;
+    }
+    Output.P = Program;
+    Output.StateRef = State;
+    const auto& Plan = Program->Plan;
+    auto& Batch = Output.Batch;
+    auto& Requests = Output.Requests;
     uint64 BacklogBytes = EventQueue ? EventQueue->PendingBytes : 0;
     const int32 BacklogCount = EventQueue ? EventQueue->Pending.Num() : 0;
     Batch.Reserve(Invocations.Num());
@@ -1064,10 +1193,15 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
         }
         Batch.Add({MoveTemp(External), MoveTemp(AssetTextures), MoveTemp(In.Scalars), MoveTemp(In.Uploads), MoveTemp(Work), MoveTemp(Events)});
     }
-    if (Batch.IsEmpty())
-        return true;
+    return true;
+}
+
+void FDreamPipelineGPU::Accept(FPrepared& Job)
+{
+    const auto& Plan = Program->Plan;
+    auto& Requests = Job.Requests;
     LastSubmitted.Reset();
-    for (const FSubmission& Item : Batch)
+    for (const auto& Item : Job.Batch)
     {
         for (const DreamGraph::FWork& W : Item.Work)
         {
@@ -1078,160 +1212,166 @@ bool FDreamPipelineGPU::ExecuteBatch(TArray<FDreamPipelineInvocation> Invocation
             LastSubmitted.Add({Pass.Name, Pass.Trigger, W.Counter, W.Origin, W.Extent, Groups, ByGroup, W.bResolveAssetExtent});
         }
     }
-    ENQUEUE_RENDER_COMMAND(DcsExecute)(
-        [P = Program, StateRef = State, Batch = MoveTemp(Batch)](FRHICommandListImmediate& Cmd) mutable
-        {
-            for (FSubmission& Item : Batch)
-            {
-                if (Item.AssetTextures.IsEmpty())
-                    continue;
-                for (auto& Pair : Item.AssetTextures)
-                {
-                    // Streaming can replace TextureRHI. Use this handle for both dispatch sizing and SRV creation.
-                    Pair.Value.Texture = Pair.Value.Resource->TextureRHI;
-                    if (!Pair.Value.Texture.IsValid())
-                    {
-                        UE_LOG(LogDreamPipelineGPU, Error, TEXT("External asset texture has no RHI resource: %s"), *Pair.Key.ToString());
-                        return;
-                    }
-                }
-                FString ExtentError;
-                for (auto& W : Item.Work)
-                    if (W.bResolveAssetExtent && !DreamGraph::ResolveAssetExtent(*P, Item.AssetTextures, W, ExtentError))
-                    {
-                        UE_LOG(LogDreamPipelineGPU, Error, TEXT("%s"), *ExtentError);
-                        return;
-                    }
-                Item.Work.RemoveAll([](const DreamGraph::FWork& W) { return !DreamGraph::HasWork(W); });
-            }
-            FRDGBuilder Graph(Cmd);
-            auto& Storage = *StateRef->Storage;
-            for (auto It=Storage.Meshes.CreateIterator();It;++It)
-                if (!P->Plan.TriangleMeshOutputs.ContainsByPredicate([&](const auto& O){return O.Name==It.Key();}))
-                    It.RemoveCurrent();
-            TSet<FName> MeshWrites;
-            DreamGraph::FDispatchTable Dispatch;
-            for (const FSubmission& Item : Batch)
-            {
-                RDG_EVENT_SCOPE(Graph, "Dcs.Pipeline.%s.%s", *P->Plan.Name.ToString(),
-                    Item.Work.IsEmpty() ? TEXT("Upload") : *P->Plan.Passes[Item.Work[0].PassIndex].Trigger.ToString());
-                const auto& External = Item.External;
-                DreamGraph::FResources Resources(Storage);
-                if (P->PersistentCounterCount && GDynamicRHI->GetInterfaceType() == ERHIInterfaceType::D3D12)
-                    Resources.Counters = Storage.RegisterCounters(Cmd, Graph, *P);
-                for (const auto& R : P->Plan.Resources)
-                {
-                    const bool Persist = R.Life != EDreamResourceLife::Temp;
-                    if (!Persist && R.Kind == EDreamResourceKind::Counter) Dispatch.Invalidate(R.Name);
-                    if (DreamGraph::IsTexture(R.Kind))
-                    {
-                        FRDGTextureRef Texture;
-                        if (const DreamGraph::FAssetTexture* Asset = Item.AssetTextures.Find(R.Name))
-                            Texture = RegisterExternalTexture(Graph, Asset->Texture, TEXT("Dcs.ExternalAssetTexture"));
-                        else if (auto* const* Supplied = External.Find(R.Name))
-                        {
-                            FTextureRHIRef Ref = (*Supplied)->GetRenderTargetTexture();
-                            if (!Ref)
-                            {
-                                Graph.Execute();
-                                return;
-                            }
-                            Texture = RegisterExternalTexture(Graph, Ref, TEXT("Dcs.ExternalSurface"));
-                        }
-                        else if (const auto* Cached = Storage.Textures.Find(R.Name))
-                            Texture = Graph.RegisterExternalTexture(*Cached);
-                        else
-                        {
-                            const EPixelFormat Format = DreamGraph::TextureFormat(R.ElementType);
-                            const auto Flags = TexCreate_ShaderResource | TexCreate_UAV;
-                            const auto Desc = R.Kind == EDreamResourceKind::Texture2DArray
-                                ? FRDGTextureDesc::Create2DArray(R.Size, Format, FClearValueBinding::Black, Flags, uint16(R.Layers))
-                                : FRDGTextureDesc::Create2D(R.Size, Format, FClearValueBinding::Black, Flags);
-                            Texture = Graph.CreateTexture(Desc, TEXT("Dcs.Texture"));
-                            if (Persist)
-                                Storage.Textures.Add(R.Name, Graph.ConvertToExternalTexture(Texture));
-                            const bool bFloat = !IsInteger(Format);
-                            if (bFloat)
-                                AddClearUAVPass(Graph, Graph.CreateUAV(Texture), FVector4(0));
-                            else
-                                AddClearUAVPass(Graph, Graph.CreateUAV(Texture), FUintVector4(0, 0, 0, 0));
-                        }
-                        Resources.Tex.Add(R.Name, Texture);
-                    }
-                    else
-                    {
-                        FRDGBufferRef Buf;
-                        if (const auto* Cached = Storage.Buffers.Find(R.Name))
-                            Buf = Graph.RegisterExternalBuffer(*Cached);
-                        else
-                        {
-                            const auto Desc = FRDGBufferDesc::CreateStructuredDesc(R.Stride, R.Capacity);
-                            // UE 5.7's structured UAV covers the full pooled buffer. Use an exact
-                            // element count so HLSL GetDimensions agrees with the declared capacity.
-                            auto Exact = AllocatePooledBuffer(Desc, TEXT("Dcs.Buffer"), ERDGPooledBufferAlignment::None);
-                            Buf = Graph.RegisterExternalBuffer(Exact);
-                            if (Persist) Storage.Buffers.Add(R.Name, MoveTemp(Exact));
-                            AddClearUAVPass(Graph, Graph.CreateUAV(Buf), 0u);
-                        }
-                        Resources.Buf.Add(R.Name, Buf);
-                    }
-                }
-                for (const auto& U : Item.Uploads)
-                {
-                    if (U.Bytes.IsEmpty())
-                        continue;
-                    Dispatch.Invalidate(U.Name);
-                    const int32 Stride = P->Plan.FindResource(U.Name)->Stride;
-                    auto* Src = CreateStructuredBuffer(Graph, TEXT("Dcs.Upload"), Stride, U.Bytes.Num() / Stride,
-                                                       U.Bytes.GetData(), U.Bytes.Num());
-                    AddCopyBufferPass(Graph, Resources.Buf.FindChecked(U.Name), uint64(U.FirstElement) * Stride + Storage.CounterOffsets.FindRef(U.Name), Src, 0,
-                                      U.Bytes.Num());
-                }
-                for (const auto& W : Item.Work)
-                    DreamGraph::RunStage(Graph, Resources, Dispatch, *P, W, Item.Scalars);
-                if (!P->Plan.TriangleMeshOutputs.IsEmpty())
-                {
-                    for (const auto& Upload:Item.Uploads) MeshWrites.Add(Upload.Name);
-                    for (const auto& Work:Item.Work)
-                    {
-                        const auto& Pass=P->Plan.Passes[Work.PassIndex];
-                        for (const auto& Port:P->Plan.FindKernel(Pass.Kernel)->Ports)
-                            if (Port.Access==EDreamPortAccess::Write || Port.Access==EDreamPortAccess::ReadWrite)
-                                MeshWrites.Add(Pass.Bindings.FindChecked(Port.Name));
-                    }
-                    if (&Item==&Batch.Last()) for (const auto& Out:P->Plan.TriangleMeshOutputs)
-                    {
-                        auto Mesh=StateRef->TriangleBuffers_RenderThread(Out.Name,P->Plan.FindResource(Out.Positions)->Capacity,
-                            P->Plan.FindResource(Out.Indices)->Capacity);
-                        if (!Mesh->Matches(Out) || MeshWrites.Contains(Out.Positions) || MeshWrites.Contains(Out.Normals) ||
-                            MeshWrites.Contains(Out.Indices) || MeshWrites.Contains(Out.IndexCount))
-                            Mesh->Publish(Graph,Out,Resources.Buf.FindChecked(Out.Positions),Resources.Buf.FindChecked(Out.Normals),
-                                Resources.Buf.FindChecked(Out.Indices),Resources.Buf.FindChecked(Out.IndexCount), Storage.CounterOffsets.FindRef(Out.IndexCount));
-                    }
-                }
-                // Snapshot this invocation before later ordered work can overwrite either stream.
-                for (const auto& Event : Item.Events)
-                    Event->Enqueue(Graph, Resources);
-                for (const auto& R : P->Plan.Resources)
-                {
-                    if (R.Life == EDreamResourceLife::Temp)
-                        continue;
-                    if (auto** Tex = Resources.Tex.Find(R.Name))
-                        Graph.SetTextureAccessFinal(*Tex, ERHIAccess::SRVMask);
-                    else if (!Storage.CounterOffsets.Contains(R.Name) ||
-                             Storage.CounterOffsets.FindRef(R.Name) == Storage.CounterBase)
-                        Graph.SetBufferAccessFinal(Resources.Buf.FindChecked(R.Name), ERHIAccess::SRVMask);
-                }
-            }
-            Graph.Execute();
-        });
     if (!Requests.IsEmpty())
     {
         if (!EventQueue)
             EventQueue = MakeShared<FDreamGraphEventQueue, ESPMode::ThreadSafe>();
         EventQueue->Add_GameThread(MoveTemp(Requests));
     }
-    return true;
+}
+
+void FDreamPipelineGPU::FPrepared::Append(FRHICommandListImmediate& Cmd, FRDGBuilder& Graph, DreamGraph::FGroupOutputs* Group)
+{
+    for (FSubmission& Item : Batch)
+    {
+        if (Item.AssetTextures.IsEmpty())
+            continue;
+        for (auto& Pair : Item.AssetTextures)
+        {
+            // Streaming can replace TextureRHI. Use this handle for both dispatch sizing and SRV creation.
+            Pair.Value.Texture = Pair.Value.Resource->TextureRHI;
+            if (!Pair.Value.Texture.IsValid())
+            {
+                UE_LOG(LogDreamPipelineGPU, Error, TEXT("External asset texture has no RHI resource: %s"), *Pair.Key.ToString());
+                return;
+            }
+        }
+        FString ExtentError;
+        for (auto& W : Item.Work)
+            if (W.bResolveAssetExtent && !DreamGraph::ResolveAssetExtent(*P, Item.AssetTextures, W, ExtentError))
+            {
+                UE_LOG(LogDreamPipelineGPU, Error, TEXT("%s"), *ExtentError);
+                return;
+            }
+        Item.Work.RemoveAll([](const DreamGraph::FWork& W) { return !DreamGraph::HasWork(W); });
+    }
+    auto& Storage = *StateRef->Storage;
+    for (auto It=Storage.Meshes.CreateIterator();It;++It)
+        if (!P->Plan.TriangleMeshOutputs.ContainsByPredicate([&](const auto& O){return O.Name==It.Key();}))
+            It.RemoveCurrent();
+    TSet<FName> MeshWrites;
+    DreamGraph::FDispatchTable Dispatch;
+    for (const FSubmission& Item : Batch)
+    {
+        RDG_EVENT_SCOPE(Graph, "Dcs.Pipeline.%s.%s", *P->Plan.Name.ToString(),
+            Item.Work.IsEmpty() ? TEXT("Upload") : *P->Plan.Passes[Item.Work[0].PassIndex].Trigger.ToString());
+        const auto& External = Item.External;
+        DreamGraph::FResources Resources(Storage);
+        if (P->PersistentCounterCount && GDynamicRHI->GetInterfaceType() == ERHIInterfaceType::D3D12)
+            Resources.Counters = Storage.RegisterCounters(Cmd, Graph, *P);
+        for (const auto& R : P->Plan.Resources)
+        {
+            const bool Persist = R.Life != EDreamResourceLife::Temp;
+            if (!Persist && R.Kind == EDreamResourceKind::Counter) Dispatch.Invalidate(R.Name);
+            if (DreamGraph::IsTexture(R.Kind))
+            {
+                FRDGTextureRef Texture;
+                if (const DreamGraph::FAssetTexture* Asset = Item.AssetTextures.Find(R.Name))
+                    Texture = RegisterExternalTexture(Graph, Asset->Texture, TEXT("Dcs.ExternalAssetTexture"));
+                else if (auto* const* Supplied = External.Find(R.Name))
+                {
+                    FTextureRHIRef Ref = (*Supplied)->GetRenderTargetTexture();
+                    if (!Ref)
+                    {
+                        return;
+                    }
+                    Texture = RegisterExternalTexture(Graph, Ref, TEXT("Dcs.ExternalSurface"));
+                }
+                else if (const auto* Cached = Storage.Textures.Find(R.Name))
+                    Texture = Graph.RegisterExternalTexture(*Cached);
+                else
+                {
+                    const EPixelFormat Format = DreamGraph::TextureFormat(R.ElementType);
+                    const auto Flags = TexCreate_ShaderResource | TexCreate_UAV;
+                    const auto Desc = R.Kind == EDreamResourceKind::Texture2DArray
+                        ? FRDGTextureDesc::Create2DArray(R.Size, Format, FClearValueBinding::Black, Flags, uint16(R.Layers))
+                        : FRDGTextureDesc::Create2D(R.Size, Format, FClearValueBinding::Black, Flags);
+                    Texture = Graph.CreateTexture(Desc, TEXT("Dcs.Texture"));
+                    if (Persist)
+                        Storage.Textures.Add(R.Name, Graph.ConvertToExternalTexture(Texture));
+                    const bool bFloat = !IsInteger(Format);
+                    if (bFloat)
+                        AddClearUAVPass(Graph, Graph.CreateUAV(Texture), FVector4(0));
+                    else
+                        AddClearUAVPass(Graph, Graph.CreateUAV(Texture), FUintVector4(0, 0, 0, 0));
+                }
+                Resources.Tex.Add(R.Name, Texture);
+            }
+            else
+            {
+                FRDGBufferRef Buf;
+                if (const auto* Cached = Storage.Buffers.Find(R.Name))
+                    Buf = Graph.RegisterExternalBuffer(*Cached);
+                else
+                {
+                    const auto Desc = FRDGBufferDesc::CreateStructuredDesc(R.Stride, R.Capacity);
+                    // UE 5.7's structured UAV covers the full pooled buffer. Use an exact
+                    // element count so HLSL GetDimensions agrees with the declared capacity.
+                    auto Exact = AllocatePooledBuffer(Desc, TEXT("Dcs.Buffer"), ERDGPooledBufferAlignment::None);
+                    Buf = Graph.RegisterExternalBuffer(Exact);
+                    if (Persist) Storage.Buffers.Add(R.Name, MoveTemp(Exact));
+                    AddClearUAVPass(Graph, Graph.CreateUAV(Buf), 0u);
+                }
+                Resources.Buf.Add(R.Name, Buf);
+            }
+        }
+        for (const auto& U : Item.Uploads)
+        {
+            if (U.Bytes.IsEmpty())
+                continue;
+            Dispatch.Invalidate(U.Name);
+            const int32 Stride = P->Plan.FindResource(U.Name)->Stride;
+            auto* Src = CreateStructuredBuffer(Graph, TEXT("Dcs.Upload"), Stride, U.Bytes.Num() / Stride,
+                                               U.Bytes.GetData(), U.Bytes.Num());
+            AddCopyBufferPass(Graph, Resources.Buf.FindChecked(U.Name), uint64(U.FirstElement) * Stride + Storage.CounterOffsets.FindRef(U.Name), Src, 0,
+                              U.Bytes.Num());
+        }
+        // Only terminal writes to private ranges can move past the next job.
+        // Event readback and external texture users retain the original order.
+        auto* Final = Group && Resources.Counters && Item.Events.IsEmpty() && Item.External.IsEmpty() &&
+            Item.AssetTextures.IsEmpty() && &Item == &Batch.Last() ? Group : nullptr;
+        for (const auto& W : Item.Work)
+            DreamGraph::RunStage(Graph, Resources, Dispatch, *P, W, Item.Scalars,
+                                 &W == &Item.Work.Last() ? Final : nullptr);
+        if (!P->Plan.TriangleMeshOutputs.IsEmpty())
+        {
+            for (const auto& Upload:Item.Uploads) MeshWrites.Add(Upload.Name);
+            for (const auto& Work:Item.Work)
+            {
+                const auto& Pass=P->Plan.Passes[Work.PassIndex];
+                for (const auto& Port:P->Plan.FindKernel(Pass.Kernel)->Ports)
+                    if (Port.Access==EDreamPortAccess::Write || Port.Access==EDreamPortAccess::ReadWrite)
+                        MeshWrites.Add(Pass.Bindings.FindChecked(Port.Name));
+            }
+            if (&Item==&Batch.Last()) for (const auto& Out:P->Plan.TriangleMeshOutputs)
+            {
+                auto Mesh=StateRef->TriangleBuffers_RenderThread(Out.Name,P->Plan.FindResource(Out.Positions)->Capacity,
+                    P->Plan.FindResource(Out.Indices)->Capacity);
+                if (!Mesh->Matches(Out) || MeshWrites.Contains(Out.Positions) || MeshWrites.Contains(Out.Normals) ||
+                    MeshWrites.Contains(Out.Indices) || MeshWrites.Contains(Out.IndexCount))
+                {
+                    DreamGraph::FMeshWrite Write{Mesh, &Out, Resources.Buf.FindChecked(Out.Positions),
+                        Resources.Buf.FindChecked(Out.Normals), Resources.Buf.FindChecked(Out.Indices),
+                        Resources.Buf.FindChecked(Out.IndexCount), Storage.CounterOffsets.FindRef(Out.IndexCount)};
+                    if (Final) Final->Meshes.Add(MoveTemp(Write));
+                    else Write.Publish(Graph);
+                }
+            }
+        }
+        // Snapshot this invocation before later ordered work can overwrite either stream.
+        for (const auto& Event : Item.Events)
+            Event->Enqueue(Graph, Resources);
+        for (const auto& R : P->Plan.Resources)
+        {
+            if (R.Life == EDreamResourceLife::Temp)
+                continue;
+            if (auto** Tex = Resources.Tex.Find(R.Name))
+                Graph.SetTextureAccessFinal(*Tex, ERHIAccess::SRVMask);
+            else if (!Storage.CounterOffsets.Contains(R.Name) ||
+                     Storage.CounterOffsets.FindRef(R.Name) == Storage.CounterBase)
+                Graph.SetBufferAccessFinal(Resources.Buf.FindChecked(R.Name), ERHIAccess::SRVMask);
+        }
+    }
 }
 
 FString FDreamPipelineGPU::DumpLastSubmission() const

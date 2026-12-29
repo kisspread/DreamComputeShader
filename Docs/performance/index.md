@@ -37,6 +37,14 @@ Each timing series discards three warmup samples and reports 15 observations in 
 
 For an in-process layout control, pass -DcsPagePair to the D3D12 editor while running the Pages.Scale test. The private_prepare and private_publish samples use the same geometry and shaders with individual counter buffers, history pages and draw pages. Each sample alternates the order. The allocation summary excludes the extra control allocations. This comparison isolates the two publication passes and does not replay the old pipeline CPU code.
 
+## Cross-instance submission
+
+The road and river-bank builders collect changed chunks and call ExecuteTogether before publishing their components. One render command owns the group. Each RDG graph handles at most 256 instances, with earlier splits based on estimated temporary storage, uploads and graph size. The 64 MiB scratch estimate is a grouping heuristic. A single large job can run alone. D3D12 can clamp terminal counters once per shared page before publishing meshes. Intermediate consumers, external textures and event readbacks keep their original ordering.
+
+Pages.Scale alternates individual and grouped submissions of the same instances. The DCS_SUBMIT lines give microsecond percentiles after three warmups and 15 observations per path. cpu_game includes building the call list and enqueueing. cpu_render_span measures the render-thread interval between commands and can include idle time. gpu_queue spans the two graphics queue timestamps and includes submission gaps. cpu_to_gpu_complete is host wall time through the test fence. These spans overlap. The fence belongs only to the benchmark.
+
+In a development test editor, -DcsJobsPerGraph=32 overrides the graph cap (1 to 256). -DcsGraphTimes enables seven additional diagnostic replays. DCS_GRAPHS sums timestamp pairs inside the graphs to exclude inter-graph gaps. The extra marker passes influence these numbers, especially for very small graphs.
+
 ## Workload checklist
 
 - A stable source should trigger zero background reparses. ExternalFileWatch exercises an actual HLSL edit. SharedSource checks one build across 100 instances and rollback on failure.

@@ -63,3 +63,13 @@ C++ 调用方要保留所属的渲染状态直到排队的操作完成。仅持�
 Windows D3D12 下运行 All 预设，在 DreamComputeShader.Pages.Scale 中查看 DCS_PAGES 记录。测试先保留 128 个独立实例，再扩展至 1,024 个，按 GPU 地址去重后统计 D3D12 持久缓冲分配量。每个实例有两个计数器、一份实例历史和一份无法内嵌的网格绘制命令。预热三轮后采样 15 轮，单位为微秒。tick_queue 包含逐实例提交的空隙，prepare 和 publish 分别计时实例准备和网格发布，不含光栅化。计时结束后逐实例回读核对。PageReuse 测试覆盖有渲染工作排队时的释放、区间复用、相邻实例隔离和跨页分配。
 
 运行 Pages.Scale 时可给 D3D12 编辑器加 -DcsPagePair，在同一进程交替测量两种布局。private_prepare 和 private_publish 使用相同的几何和 Shader，给每个实例分配独立的计数、历史和绘制缓冲。这组对照只比较两段 GPU 工作，显存汇总不包含临时创建的对照缓冲。
+
+## 跨独立管线统一提交
+
+在游戏线程把同一批变化的实例收集成 TArray<FDreamPipelineCall>，每个实例加入一次调用，通过 FDreamPipelineGPU::ExecuteTogether(MoveTemp(Calls), Error) 提交。道路网格和河岸分块已使用此路径。调用方需保证实例地址在函数返回前稳定。不同程序可以一起提交，同一渲染状态在一组内只能出现一次。同一实例的多步计算仍用 ExecuteBatch。单独调用 Execute 会立即提交，现有 .dcomp 不用修改。详见 [C++ 调用示例](../api/index.md)。
+
+游戏线程会先校验所有成员。校验失败时错误中给出从零开始的成员下标，不会提交半组任务。渲染期间的资源失效仍需检查日志。每组使用一条渲染命令，按每张图最多 256 个实例分段，并按预计临时资源和图规模提前拆分。独立实例最后一次写计数时可以按页合并上限检查，然后发布网格。中间步骤读取、外部纹理和异步事件会保留各自原来的顺序。
+
+Windows D3D12 上运行 DreamComputeShader.Pages.Scale。DCS_SUBMIT 记录同一进程内交替测得的两条路径，预热三轮后各采样 15 次。cpu_game 是游戏线程打包与提交，cpu_render_span 是渲染线程两条标记命令间的耗时，gpu_queue 是 GPU 队列时间戳区间，cpu_to_gpu_complete 是从开始提交到测试栅栏完成的墙钟时间。后三项都可能包含等待，四项存在重叠，不能相加。
+
+开发测试编辑器可以用 -DcsJobsPerGraph=32 改变每张图的实例上限，范围 1 到 256。-DcsGraphTimes 额外回放七轮，在每张图前后加时间戳。DCS_GRAPHS 报告图数量与各图耗时之和，排除了图与图之间的空隙，额外的标记会影响很小的图。

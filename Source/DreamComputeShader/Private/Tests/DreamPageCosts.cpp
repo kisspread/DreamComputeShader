@@ -3,6 +3,7 @@
 #include "Scene/DreamSceneHistory.h"
 #include "Scene/DreamTriangleMeshBuffers.h"
 #include "Tests/DreamCostUtils.h"
+#include "Tests/DreamSubmitTrace.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "RenderingThread.h"
@@ -61,31 +62,137 @@ bool FDreamPageCosts::RunTest(const FString&)
         FlushRenderingCommands();
         // The full graph queue interval includes any gaps while the host feeds
         // independent submissions. Prime the same counters in both builds.
-        TArray<double> Queue;
-        for (int32 Sample=-3;Sample<15;++Sample)
+        struct FSampleSet
+        {
+            TArray<double> Game,Render,Queue,Completion;
+        };
+        FSampleSet Individual,Together;
+        auto Measure=[&](int32 Sample, FSampleSet& Times, auto&& SubmitWork)
         {
             FRenderQueryRHIRef Begin;
-            ENQUEUE_RENDER_COMMAND(DcsStartPages)([&Begin](FRHICommandListImmediate& Cmd)
+            double RTStart=0,RTElapsed=0,QueueUs=0;
+            ENQUEUE_RENDER_COMMAND(DcsStartPages)([&Begin,&RTStart](FRHICommandListImmediate& Cmd)
             {
                 Begin=RHICreateRenderQuery(RQT_AbsoluteTime);
                 Cmd.EndRenderQuery(Begin);
+                RTStart=FPlatformTime::Seconds();
             });
-            bool Good=true;
-            for (int32 N=0;N<Count;++N) if (!Submit(N)) {Good=false;break;}
-            ENQUEUE_RENDER_COMMAND(DcsStopPages)([&Begin,&Queue,Sample](FRHICommandListImmediate& Cmd)
+            const double Start=FPlatformTime::Seconds();
+            const bool Good=SubmitWork();
+            const double GameUs=(FPlatformTime::Seconds()-Start)*1e6;
+            ENQUEUE_RENDER_COMMAND(DcsStopPages)([&Begin,&RTStart,&RTElapsed,&QueueUs](FRHICommandListImmediate& Cmd)
             {
+                RTElapsed=(FPlatformTime::Seconds()-RTStart)*1e6;
                 auto End=RHICreateRenderQuery(RQT_AbsoluteTime);
                 Cmd.EndRenderQuery(End);
                 Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                 uint64 A=0,B=0;
-                if (RHIGetRenderQueryResult(Begin,A,true) && RHIGetRenderQueryResult(End,B,true) && B>A && Sample>=0)
-                    Queue.Add(double(B-A));
+                if (RHIGetRenderQueryResult(Begin,A,true) && RHIGetRenderQueryResult(End,B,true) && B>A)
+                    QueueUs=double(B-A);
             });
             FlushRenderingCommands();
-            if (!Good) {AddError(Error);return false;}
+            const double CompletionUs=(FPlatformTime::Seconds()-Start)*1e6;
+            if (!Good || QueueUs<=0) {AddError(TEXT("Submission timing failed: ")+Error);return false;}
+            if (Sample>=0)
+            {
+                Times.Game.Add(GameUs);
+                Times.Render.Add(RTElapsed);
+                Times.Queue.Add(QueueUs);
+                Times.Completion.Add(CompletionUs);
+            }
+            return true;
+        };
+        auto RunIndividual=[&]()
+        {
+            for (int32 N=0;N<Count;++N) if (!Submit(N)) return false;
+            return true;
+        };
+        auto RunTogether=[&]()
+        {
+            TArray<FDreamPipelineCall> Calls;
+            Calls.Reserve(Count);
+            for (int32 N=0;N<Count;++N)
+            {
+                Tick.Scalars.Add(TEXT("Tag"),N);
+                Calls.Emplace(Pipelines[N],Tick);
+            }
+            return FDreamPipelineGPU::ExecuteTogether(MoveTemp(Calls),Error);
+        };
+        for (int32 Sample=-3;Sample<15;++Sample)
+        {
+            if (Sample&1)
+            {
+                if (!Measure(Sample,Together,RunTogether) || !Measure(Sample,Individual,RunIndividual)) return false;
+            }
+            else if (!Measure(Sample,Individual,RunIndividual) || !Measure(Sample,Together,RunTogether)) return false;
         }
-        if (!TestEqual(TEXT("Queue timestamp samples"),Queue.Num(),15)) return false;
-        Queue.Sort();
+
+        auto Report=[&](const TCHAR* Path, FSampleSet& Times)
+        {
+            auto Series=[&](const TCHAR* Label, TArray<double>& Values)
+            {
+                Values.Sort();
+                AddInfo(FString::Printf(TEXT("DCS_SUBMIT n=%d path=%s %s us p10=%.1f median=%.1f p90=%.1f"),
+                    Count,Path,Label,Values[1],Values[7],Values[13]));
+            };
+            Series(TEXT("cpu_game"),Times.Game);
+            Series(TEXT("cpu_render_span"),Times.Render);
+            Series(TEXT("gpu_queue"),Times.Queue);
+            Series(TEXT("cpu_to_gpu_complete"),Times.Completion);
+        };
+        Report(TEXT("individual"),Individual);
+        Report(TEXT("together"),Together);
+        // Extra marker passes perturb small graphs. Keep them opt-in and report separately.
+        if (FParse::Param(FCommandLine::Get(),TEXT("DcsGraphTimes")))
+        {
+            TArray<double> Intervals[2];
+            int32 Graphs[2]={};
+            for (int32 Trial=0;Trial<7;++Trial) for (int32 Phase=0;Phase<2;++Phase)
+            {
+                const int32 Mode=(Trial+Phase)&1;
+                TArray<FRenderQueryRHIRef> Markers;
+                Markers.Reserve(Count*2);
+                ENQUEUE_RENDER_COMMAND(DcsEnableTrace)([&Markers](FRHICommandListImmediate&)
+                {
+                    DreamSubmitTrace::Queries=&Markers;
+                });
+                const bool Good=Mode ? RunTogether() : RunIndividual();
+                ENQUEUE_RENDER_COMMAND(DcsReadTrace)([&Markers,&Intervals,&Graphs,Mode](FRHICommandListImmediate& Cmd)
+                {
+                    DreamSubmitTrace::Queries=nullptr;
+                    Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+                    if (Markers.IsEmpty() || Markers.Num()%2) return;
+                    Graphs[Mode]=Markers.Num()/2;
+                    uint64 Sum=0;
+                    for (int32 I=0;I<Markers.Num();I+=2)
+                    {
+                        uint64 A=0,B=0;
+                        if (!RHIGetRenderQueryResult(Markers[I],A,true) ||
+                            !RHIGetRenderQueryResult(Markers[I+1],B,true) || B<A) return;
+                        Sum+=B-A;
+                    }
+                    Intervals[Mode].Add(double(Sum));
+                });
+                FlushRenderingCommands();
+                if (!Good) {AddError(Error);return false;}
+            }
+            for (int32 Mode=0;Mode<2;++Mode)
+            {
+                if (!TestEqual(TEXT("Graph timestamp replays"),Intervals[Mode].Num(),7)) return false;
+                Intervals[Mode].Sort();
+                AddInfo(FString::Printf(TEXT("DCS_GRAPHS n=%d path=%s graphs=%d gpu_sum_us=%.1f"),
+                    Count,Mode?TEXT("together"):TEXT("individual"),Graphs[Mode],Intervals[Mode][3]));
+            }
+        }
+        // Overwrite every count with a different value, then restore them only via the group path.
+        // An omitted command (including across a graph boundary) cannot inherit the expected result.
+        for (int32 N=0;N<Count;++N)
+        {
+            Tick.Scalars.Add(TEXT("Tag"),N+1);
+            if (!Pipelines[N].Execute(Tick,Error)) {AddError(Error);return false;}
+        }
+        if (!RunTogether()) {AddError(Error);return false;}
+        const auto& Queue=Individual.Queue;
         AddInfo(FString::Printf(TEXT("DCS_PAGES n=%d tick_queue us p10=%.0f median=%.0f p90=%.0f"),
             Count,Queue[1],Queue[7],Queue[13]));
         DreamCost::FFootprint Counters,History,Arguments,Total;

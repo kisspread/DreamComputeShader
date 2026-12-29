@@ -27,6 +27,31 @@ Multiple owners can also call LoadSharedFile with the same source identifier and
 
 Keep Left and Right on the owner. At index 64 they contain 128 and 192 respectively. Updating one leaves the other unchanged. For CPU-only validation use `DreamCompute::CheckFile` with [FDiagnostic](../../Source/DreamComputeShader/Public/DreamComputeDiagnostics.h). For integration with a specific event choose an invocation trigger matching the source and bind the required parameters.
 
+## Submitting independent pipelines
+
+Call ExecuteTogether once when a game-thread loop has one invocation for each independent pipeline. Collect only changed instances. The following example advances pipelines with the same tick trigger.
+
+```cpp
+bool TickSet(TArray<FDreamPipelineGPU>& Instances, FString& Error)
+{
+    TArray<FDreamPipelineCall> Calls;
+    Calls.Reserve(Instances.Num());
+    for (auto& Owner : Instances)
+    {
+        FDreamPipelineInvocation Tick;
+        Tick.Trigger = TEXT("tick");
+        Calls.Emplace(Owner, MoveTemp(Tick));
+    }
+    return FDreamPipelineGPU::ExecuteTogether(MoveTemp(Calls), Error);
+}
+```
+
+A call stores a pointer to its owner. Keep owners alive at stable addresses until ExecuteTogether returns. Distinct programs may participate. Each render state may occur once, even if two C++ objects reference it. Use ExecuteBatch for multiple ordered steps of one owner. Existing Execute calls still submit immediately. No changes to .dcomp sources are required.
+
+An empty group succeeds. A game-thread validation error identifies the zero-based call index and rejects the entire group before recording any work or reserving event delivery. Once accepted, the render command retains the compiled programs and states. A successful return means the jobs are queued. Render-time failures such as a missing streamed texture can still occur. Event order is per owner. Use separate submissions for dependencies on external work between calls.
+
+## Reading counters
+
 For a counter on the render thread, use `FindSRV_RenderThread(Name)` to get a single-element view. `FindPooled_RenderThread` and `FindBuffer_RenderThread` return the backing allocation, which can contain counters from other instances. Retain the owning render state through the queued use. A raw buffer reference by itself does not reserve its subrange. Never clear the entire allocation or use its pointer alone as a counter identity. Use the logical offset for RDG reads and buffer copies, including a triangle mesh's IndexCount.
 
 ```cpp

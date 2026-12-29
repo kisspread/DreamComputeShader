@@ -54,6 +54,18 @@ struct FDreamPipelineInvocation
     TMap<FName, UTextureRenderTarget2DArray*> ExternalTextureArrays;
 };
 
+class FDreamPipelineGPU;
+
+/** One invocation for one owner in ExecuteTogether. The owner must remain valid until that call returns. */
+struct FDreamPipelineCall
+{
+    FDreamPipelineGPU* Pipeline;
+    FDreamPipelineInvocation Invocation;
+
+    FDreamPipelineCall(FDreamPipelineGPU& InPipeline, FDreamPipelineInvocation InInvocation)
+        : Pipeline(&InPipeline), Invocation(MoveTemp(InInvocation)) {}
+};
+
 struct FDreamSceneOutputHistory;
 struct FDreamGraphStorage;
 struct FDreamGraphEventQueue;
@@ -98,6 +110,9 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
     bool LoadPlan(const FDreamPipelinePlan& InPlan, FString& Error, bool bResetIncompatibleState = false);
     bool Execute(const FDreamPipelineInvocation& Invocation, FString& Error);
     bool ExecuteBatch(TArray<FDreamPipelineInvocation> Invocations, FString& Error);
+    /** Validate the entire group on the game thread, then enqueue one render command.
+     * Each render state may occur once. Use ExecuteBatch for ordered steps on a single state. */
+    static bool ExecuteTogether(TArray<FDreamPipelineCall> Calls, FString& Error);
     const FDreamPipelinePlan* GetPlan() const;
     FString DumpLastSubmission() const;
     TSharedPtr<FDreamPipelineRenderState, ESPMode::ThreadSafe> GetRenderState() const
@@ -111,6 +126,9 @@ class DREAMCOMPUTESHADER_API FDreamPipelineGPU
     bool SnapshotSync(FName Resource, TArray<uint8>& OutBytes, FString& Error) const;
 
   private:
+    struct FPrepared;
+    bool Prepare(TArrayView<FDreamPipelineInvocation> Invocations, FPrepared& Output, FString& Error) const;
+    void Accept(FPrepared& Job);
     TSharedPtr<const FDreamCompiledGraph, ESPMode::ThreadSafe> Program;
     TSharedPtr<DreamCompute::FSourceProgram> SharedSource;
     TSharedPtr<FDreamPipelineRenderState, ESPMode::ThreadSafe> State;

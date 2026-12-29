@@ -51,6 +51,70 @@ bool FDreamProgramInstances::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTogetherTest, "DreamComputeShader.DCS.GPU.ExecuteTogether",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+
+bool FDreamTogetherTest::RunTest(const FString&)
+{
+    const FString Source=TEXT(R"DCS(pipeline Joined {
+        state Rows:buffer<uint>(capacity=9);
+        state Live:counter(of=Rows);
+        param Requested:uint=0;
+        hlslfun SetCount {threads=(1,1,1); param K:uint; write N:counter; hlsl="""N[0]=K;""";}
+        hlslfun Produce {threads=(4,1,1); write D:buffer<uint>; hlsl="""D[Index]=Index+1;""";}
+        on tick {pass Size {run=SetCount; over=one; K=Requested; N=Live;}}
+        on init {
+            pass Resize {run=SetCount; over=one; K=Requested; N=Live;}
+            pass Fill {run=Produce; over=elements(Live); D=Rows;}
+        }
+    })DCS");
+    FDreamPipelineGPU A,B;
+    FString Error;
+    auto Load=[&](FDreamPipelineGPU& Owner,const FString& Text)
+    {
+        FDreamPipelinePlan Plan;
+        return DreamPipelineLanguage::CompileText(TEXT("Joined.dcomp"),Text,Plan,Error) && Owner.LoadPlan(Plan,Error);
+    };
+    if (!Load(A,Source) || !Load(B,Source.Replace(TEXT("capacity=9"),TEXT("capacity=5"))))
+    { AddError(Error);return false; }
+    auto Call=[](int32 Size,FName Trigger=TEXT("tick"))
+    {
+        FDreamPipelineInvocation Work;
+        Work.Trigger=Trigger;
+        Work.Scalars.Add(TEXT("Requested"),Size);
+        return Work;
+    };
+    auto Check=[&](FDreamPipelineGPU& Owner,uint32 Expected)
+    {
+        TArray<uint8> Bytes;
+        if (!Owner.SnapshotSync(TEXT("Live"),Bytes,Error) || Bytes.Num()!=4) {AddError(Error);return false;}
+        uint32 Value;
+        FMemory::Memcpy(&Value,Bytes.GetData(),4);
+        return TestEqual(TEXT("Isolated and clamped counter"),Value,Expected);
+    };
+    auto Submit=[&](TArray<FDreamPipelineCall> Jobs)
+    {
+        if (FDreamPipelineGPU::ExecuteTogether(MoveTemp(Jobs),Error)) return true;
+        AddError(Error);return false;
+    };
+    if (!Submit({}) || !Submit({{A,Call(99)},{B,Call(99)}}) || !Check(A,9) || !Check(B,5)) return false;
+    const FString Before=A.DumpLastSubmission();
+    TestFalse(TEXT("Invalid tail rejected"),FDreamPipelineGPU::ExecuteTogether(
+        {{A,Call(2,TEXT("init"))},{B,Call(-1)}},Error));
+    TestTrue(TEXT("Failure identifies participant"),Error.Contains(TEXT("[1]")));
+    TestEqual(TEXT("Submission history retained"),A.DumpLastSubmission(),Before);
+    auto Alias=A;
+    TestFalse(TEXT("Duplicate state rejected"),FDreamPipelineGPU::ExecuteTogether({{A,Call(1)},{Alias,Call(2)}},Error));
+    if (!Check(A,9) || !Check(B,5)) return false;
+
+    if (!Submit({{B,Call(0)},{A,Call(3,TEXT("init"))}}) || !Check(A,3) || !Check(B,0)) return false;
+    TArray<uint8> Bytes;
+    if (!A.SnapshotSync(TEXT("Rows"),Bytes,Error) || Bytes.Num()!=36) {AddError(Error);return false;}
+    const uint32 Rows[]={1,2,3,0,0,0,0,0,0};
+    TestTrue(TEXT("An indirect consumer sees its own intermediate count"),FMemory::Memcmp(Bytes.GetData(),Rows,sizeof(Rows))==0);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamBufferDimensions, "DreamComputeShader.DCS.GPU.LogicalDimensions",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
 bool FDreamBufferDimensions::RunTest(const FString&)
@@ -666,12 +730,21 @@ bool FDreamGPUEventSnapshot::RunTest(const FString&)
         AddError(Error);
         return false;
     }
-    if (!Load(Source.Replace(TEXT("T+Index"), TEXT("100+T+Index"))) || !GPU.Execute(Invoke(70, 30), Error))
+    // Keep the old program alive on another instance. Both owners go away
+    // before delivery, and each event stream must still preserve its ordering.
+    auto Peer = GPU.CreateInstance();
+    const auto Original = Run;
+    auto Last = Invoke(70,30);
+    Run = MakeShared<DreamEventQA::FReceived>();
+    if (!Peer.ExecuteBatch({Invoke(0,10), Invoke(2,20)}, Error) ||
+        !Load(Source.Replace(TEXT("T+Index"), TEXT("100+T+Index"))) ||
+        !FDreamPipelineGPU::ExecuteTogether({{GPU, MoveTemp(Last)}, {Peer, Invoke(70,130)}}, Error))
     {
         AddError(Error);
         return false;
     }
-    TestEqual(TEXT("Returning from dispatch leaves callbacks pending"), Run->Packets.Num(), 0);
+    TestEqual(TEXT("Returning from dispatch leaves callbacks pending"), Original->Packets.Num()+Run->Packets.Num(), 0);
+    ADD_LATENT_AUTOMATION_COMMAND(FDreamWaitForEvents(this, Original));
     ADD_LATENT_AUTOMATION_COMMAND(FDreamWaitForEvents(this, Run));
     return true;
 }

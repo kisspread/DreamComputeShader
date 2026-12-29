@@ -333,6 +333,8 @@ public:
         Owner = &Terrain;
         Id = Data.Id;
         FInputs Inputs(Data);
+        TArray<FDreamPipelineCall> Calls;
+        Calls.Reserve(Inputs.Runs.Num());
         for (int32 Index = 0; Index < Inputs.Runs.Num(); ++Index)
         {
             const TConstArrayView<FAnchor> Sites(Inputs.Runs[Index]);
@@ -354,10 +356,11 @@ public:
                     continue;
                 }
                 Run->GPU = Program.CreateInstance();
-                if (!Run->GPU.Execute(Call, Error)) return false;
+                Calls.Emplace(Run->GPU, MoveTemp(Call));
                 Chunks.Add(Run);
             }
         }
+        if (!FDreamPipelineGPU::ExecuteTogether(MoveTemp(Calls), Error)) return false;
         for (const auto& Run : Chunks)
             if (Run->Parts.IsEmpty() && !Run->Publish(Terrain, Error)) return false;
         PlaceHulls(Terrain, Inputs.Colliders, Error);
