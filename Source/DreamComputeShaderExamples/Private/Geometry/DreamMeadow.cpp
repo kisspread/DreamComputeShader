@@ -55,11 +55,7 @@ struct FHeader
     bool operator==(const FHeader& Other) const = default;
 };
 
-struct FPackedSample
-{
-    float Ground, Water;
-    uint32 Surface, Habitat;
-};
+using FPackedSample=DreamLandCover::FPacked;
 static_assert(sizeof(FHeader)==80 && sizeof(FPackedSample)==16);
 
 static bool Compatible(const FDreamPipelinePlan& Plan)
@@ -76,11 +72,6 @@ static bool Compatible(const FDreamPipelinePlan& Plan)
         Accept(TEXT("Indices"), MaxIndices, 4);
 }
 
-static uint32 Unit(float Value)
-{
-    return uint32(FMath::RoundToInt(FMath::Clamp(Value,0.f,1.f)*255.f));
-}
-
 static bool Pack(const FSample& Src, FPackedSample& Dest)
 {
     if (!FMath::IsFinite(Src.Height) || !FMath::IsFinite(Src.Water) ||
@@ -89,11 +80,7 @@ static bool Pack(const FSample& Src, FPackedSample& Dest)
         !FMath::IsFinite(Src.Rock) || !FMath::IsFinite(Src.Sediment) ||
         !FMath::IsFinite(Src.Wear) || !FMath::IsFinite(Src.Cliff) || !FMath::IsFinite(Src.Forest))
         return false;
-    Dest.Ground = Src.Height;
-    Dest.Water = Src.Water;
-    Dest.Surface = Unit(Src.Grass) | (Unit(Src.Wetness)<<8) | (Unit(Src.Rock)<<16) | (Unit(Src.Sediment)<<24);
-    Dest.Habitat = Unit(Src.Wear) | (Unit(Src.Cliff)<<8) | (Unit(Src.Forest)<<16) |
-                   ((Src.bCleared ? 255u : Src.bMown ? 127u : 0u)<<24);
+    Dest.Set(Src);
     return true;
 }
 
@@ -129,6 +116,12 @@ struct FWindow
         float Low=MAX_flt, High=-MAX_flt;
         for(int32 Y=0;Y<Count.Y;++Y)
         {
+            if(Field.Ready() && Field.Count.X-Count.X<=2)
+            {
+                Low=FMath::Min(Low,Field.RowRange[Corner.Y+Y].X);
+                High=FMath::Max(High,Field.RowRange[Corner.Y+Y].Y);
+                continue;
+            }
             const FSample* Row=Field.Samples.GetData()+Corner.X+(Corner.Y+Y)*Field.Count.X;
             for(int32 X=0;X<Count.X;++X)
             {
@@ -150,6 +143,12 @@ struct FWindow
         Data.Bytes.SetNumUninitialized(Count.X*Count.Y*int32(sizeof(FPackedSample)));
         for (int32 Y=0;Y<Count.Y;++Y)
         {
+            if(Field.Ready())
+            {
+                FMemory::Memcpy(Data.Bytes.GetData()+Y*Count.X*sizeof(FPackedSample),
+                    Field.Packed.GetData()+Corner.X+(Corner.Y+Y)*Field.Count.X,Count.X*sizeof(FPackedSample));
+                continue;
+            }
             const FSample* Row = Field.Samples.GetData() + Corner.X + (Corner.Y+Y)*Field.Count.X;
             for (int32 X=0;X<Count.X;++X)
             {
@@ -320,6 +319,125 @@ public:
     TOptional<FWindow> Measured;
     TOptional<FWindow> Resident;
     TOptional<FHeader> Submitted;
+    // Survey indices, independent of camera crop. Replacing an edit also
+    // repairs the previous rectangle, including a grip dragged backwards.
+    FIntRect Painted{0,0,0,0},Dirty{0,0,0,0};
+    TArray<FPackedSample> Patch;
+    FBox Extra{ForceInit};
+    bool bRebind=false;
+    bool Sculpt(FIntRect R,TFunctionRef<void(int32,int32,FSample&)> Read) override
+    {
+        check(IsInGameThread());
+        if(!Resident.IsSet() || bRebind)return false;
+        R.Clip(FIntRect(Resident->Corner,Resident->Corner+Resident->Count));
+        if(R.IsEmpty())R=FIntRect(0,0,0,0);
+        if(R.IsEmpty() && Painted.IsEmpty())return false;
+        TArray<FPackedSample> Work;
+        Work.SetNumUninitialized(R.Area());
+        FBox Region(ForceInit);
+        for(int Y=R.Min.Y;Y<R.Max.Y;++Y)for(int X=R.Min.X;X<R.Max.X;++X)
+        {
+            FSample Cell;
+            Read(X,Y,Cell);
+            const int I=X-R.Min.X+(Y-R.Min.Y)*R.Width();
+            if(!Pack(Cell,Work[I]))return false;
+            Region+=FVector(Data->Origin+FVector2D(X,Y)*Data->Step,Cell.Height);
+        }
+        if(R==Painted && Patch.Num()==Work.Num() &&
+           FMemory::Memcmp(Patch.GetData(),Work.GetData(),Work.Num()*sizeof(FPackedSample))==0)return false;
+        auto Mark=[&](FIntRect Box)
+        {
+            if(Box.IsEmpty())return;
+            if(Dirty.IsEmpty())Dirty=Box;
+            else Dirty.Union(Box);
+        };
+        Mark(Painted);Mark(R);
+        Extra=Region.IsValid?Region.ExpandBy(500.):Region;
+        Painted=R;
+        Patch=MoveTemp(Work);
+        return true;
+    }
+    bool Rebind(TSharedRef<const FSurvey> In) override
+    {
+        check(IsInGameThread());
+        if(In->Step!=Data->Step || In->Count!=Data->Count || In->Origin!=Data->Origin ||
+           In->Samples.Num()!=Data->Samples.Num())return false;
+        bRebind=true;
+        if(Resident && In->Ready() && Data->Ready())
+        {
+            bRebind=false;
+            // Compare the *published* immutable crops. The old live marks
+            // might be at either edge and must be included in the repair.
+            const auto& W=Resident.GetValue();
+            for(int Y=W.Corner.Y;Y<W.Corner.Y+W.Count.Y;++Y)
+            {
+                const int J=W.Corner.X+Y*Data->Count.X;
+                if(!FMemory::Memcmp(Data->Packed.GetData()+J,In->Packed.GetData()+J,W.Count.X*sizeof(FPackedSample)))continue;
+                const FIntRect Row(W.Corner.X,Y,W.Corner.X+W.Count.X,Y+1);
+                if(Dirty.IsEmpty())Dirty=Row;
+                else Dirty.Union(Row);
+            }
+            if(!Painted.IsEmpty())
+            {
+                if(Dirty.IsEmpty())Dirty=Painted;
+                else Dirty.Union(Painted);
+            }
+            auto Refit=W;
+            if(Refit.Measure(In.Get()))Measured=Refit;
+            else bRebind=true;
+        }
+        Data=MoveTemp(In);
+        Patch.Reset();Painted=FIntRect(0,0,0,0);
+        if(bRebind){Measured.Reset();Dirty=FIntRect(0,0,0,0);}
+        Extra=FBox(ForceInit);
+        return true;
+    }
+    // A single contiguous range of the existing buffer, no per-row RDG
+    // passes. Only the previous and new footprint have to be evaluated.
+    bool Stamp(FDreamPipelineInvocation& Call,const FWindow& Window,bool Full,FString& Error) const
+    {
+        auto Area=Full?Painted:Dirty;
+        Area.Clip(FIntRect(Window.Corner,Window.Corner+Window.Count));
+        if(Area.IsEmpty())return true;
+        const int Width=Window.Count.X;
+        const int Start=(Area.Min.Y-Window.Corner.Y)*Width+Area.Min.X-Window.Corner.X;
+        const int N=(Area.Height()-1)*Width+Area.Width();
+        auto& Upload=Full?Call.Uploads.Last():Call.Uploads.AddDefaulted_GetRef();
+        if(!Full)
+        {
+            Upload.Name=TEXT("Terrain");Upload.FirstElement=Start;
+            Upload.Bytes.SetNumUninitialized(N*int32(sizeof(FPackedSample)));
+        }
+        if(!Full && Data->Ready() && Painted.IsEmpty())
+        {
+            const int Span=Window.Count.X;
+            for(int Y=Area.Min.Y;Y<Area.Max.Y;++Y)
+            {
+                const int Left=Y==Area.Min.Y?Area.Min.X:Window.Corner.X;
+                const int Right=Y+1==Area.Max.Y?Area.Max.X:Window.Corner.X+Span;
+                const int I=(Y-Window.Corner.Y)*Span+Left-Window.Corner.X-Start;
+                FMemory::Memcpy(Upload.Bytes.GetData()+I*sizeof(FPackedSample),
+                    Data->Packed.GetData()+Y*Data->Count.X+Left,(Right-Left)*sizeof(FPackedSample));
+            }
+            return true;
+        }
+        // Contiguous spans also cover the unmodified sides between rows.
+        for(int I=0;I<N;++I)
+        {
+            const int P=I+Start;
+            const auto At=Window.Corner+FIntPoint(P%Width,P/Width);
+            FPackedSample Value;
+            if(Painted.Contains(At))
+                Value=Patch[At.X-Painted.Min.X+(At.Y-Painted.Min.Y)*Painted.Width()];
+            else if(Full)continue;
+            else if(!Pack(Data->Samples[At.X+At.Y*Data->Count.X],Value))
+            {
+                Error=TEXT("草地编辑区存在无效地表数据。");return false;
+            }
+            FMemory::Memcpy(Upload.Bytes.GetData()+(Full?P:I)*sizeof(Value),&Value,sizeof(Value));
+        }
+        return true;
+    }
     FSettings Prior;
     FFootPath FootPath;
     double HiddenSince=-1.;
@@ -368,6 +486,7 @@ public:
         Program=Program.CreateInstance();
         Submitted.Reset();
         Resident.Reset();
+        Patch.Empty();Painted=Dirty=FIntRect(0,0,0,0);Extra=FBox(ForceInit);
         HiddenSince=-1.;
     }
 
@@ -461,8 +580,13 @@ public:
         const double Snap=Settings.bEditing?120.:36.;
         const FVector LocalEye=Eye.GridSnap(Snap);
         FWindow Next(Field,LocalEye);
-        const bool Upload=!Resident.IsSet() || Next.Corner!=Resident->Corner;
-        if(!Upload)Next.Bounds=Resident->Bounds;
+        const bool Upload=bRebind || !Resident.IsSet() || Next.Corner!=Resident->Corner;
+        if(!Upload)
+        {
+            Next.Bounds=Resident->Bounds;
+            if(Measured && Measured->Corner==Next.Corner && !Next.Bounds.IsInsideOrOn(Measured->Bounds))
+                Next.Bounds+=Measured->Bounds.ExpandBy(1400.);
+        }
         else if(Measured.IsSet() && Next.Corner==Measured->Corner)Next.Bounds=Measured->Bounds;
         else
         {
@@ -473,7 +597,15 @@ public:
             }
             Measured=Next;
         }
-        const double Distance2=Next.Bounds.ComputeSquaredDistanceToPoint(LocalEye);
+        // The render bounds include a margin for a rapidly growing peak.
+        // Culling uses the actual support and must shrink again on cancel.
+        auto Active=Measured && Measured->Corner==Next.Corner?Measured->Bounds:Next.Bounds;
+        if(Extra.IsValid)
+        {
+            Active+=Extra;
+            if(!Next.Bounds.IsInsideOrOn(Extra))Next.Bounds+=Extra.ExpandBy(2400.);
+        }
+        const double Distance2=Active.ComputeSquaredDistanceToPoint(LocalEye);
         if(Distance2>FMath::Square(9000.))
         {
             Hide(Distance2>FMath::Square(15000.));
@@ -511,16 +643,19 @@ public:
             }
             Mat->SetFlags(MeshFlags);
         }
-        if(Upload || !Submitted.IsSet() || Header!=Submitted.GetValue())
+        const bool Expand=!Upload && !Resident->Bounds.IsInsideOrOn(Next.Bounds);
+        if(Upload || !Dirty.IsEmpty() || !Submitted.IsSet() || Header!=Submitted.GetValue())
         {
             TArray<FDreamPipelineInvocation> Steps;
             auto& Call=Steps.AddDefaulted_GetRef();
             Call.Trigger=TEXT("init");
             if(Upload && !Next.Upload(Field,Call,Error))return false;
+            if(!Stamp(Call,Next,Upload,Error))return false;
             auto& Info=Call.Uploads.AddDefaulted_GetRef();
             Info.Name=TEXT("Header");
             Info.Bytes.Append(reinterpret_cast<const uint8*>(&Header),sizeof(Header));
             if(!Program.ExecuteBatch(MoveTemp(Steps),Error))return false;
+            bRebind=false;Dirty=FIntRect(0,0,0,0);
             Submitted=Header;
             Resident=Next;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -555,7 +690,7 @@ public:
             Mesh=C;
             Material=Mat;
         }
-        if(NewMesh || Upload)
+        if(NewMesh || Upload || Expand)
             C->SetMeshSource(Program.GetRenderState(),Program.GetPlan()->TriangleMeshOutputs[0],
                              MaxVertices,MaxIndices,Next.Bounds.ShiftBy(-Anchor));
         if(!C->IsRegistered())C->RegisterComponent();
@@ -827,6 +962,37 @@ bool FHighlandMeadowGPU::RunTest(const FString&)
     if(!Next.Read(*Show,Error)){AddError(Error);return false;}
     TestTrue(TEXT("World-space jitter stable across an observer cell"),First.Points==Next.Points &&
              First.Normals==Next.Normals && First.Faces==Next.Faces && Show->Dispatches==2 && Show->Uploads==1);
+    {
+        const auto OriginalMesh=Show->Mesh;
+        const auto State=Show->Program.GetRenderState();
+        const FIntRect Rect(2,1,9,10);
+        auto Paint=[&](int X,int Y,FSample& Cell)
+        {
+            Cell=Small->Samples[X+Y*11];
+            Cell.Height+=430.f;
+            Cell.Water+=430.f;
+        };
+        if(!TestTrue(TEXT("Accept live patch"),Show->Sculpt(Rect,Paint)) ||
+           !Show->Update(Eye,Settings,Error)){AddError(Error);return false;}
+        MeadowTests::FCapture Up;
+        if(!Up.Read(*Show,Error)){AddError(Error);return false;}
+        TestTrue(TEXT("Raised roots on the resident geometry"),Up.Points.ContainsByPredicate(
+            [](const FVector4f& P){return P.Z>390.f;}) && OriginalMesh==Show->Mesh &&
+            State==Show->Program.GetRenderState() && Show->Uploads==1);
+        if(!Show->Sculpt(Rect,[&](int X,int Y,FSample& Cell)
+        {
+            Paint(X,Y,Cell);Cell.Water=Cell.Height+300.f;
+        }) || !Show->Update(Eye,Settings,Error)){AddError(Error);return false;}
+        auto Flood=Show->Mesh->InspectDrawArgs();
+        TestTrue(TEXT("Flooded ground cannot keep the new growth"),Flood.Num()==5 && Flood[0]<Up.Faces.Num());
+        if(!Show->Sculpt(FIntRect(0,0,0,0),Paint)||!Show->Update(Eye,Settings,Error)){AddError(Error);return false;}
+        MeadowTests::FCapture Restored;
+        if(!Restored.Read(*Show,Error)){AddError(Error);return false;}
+        TestTrue(TEXT("Clearing the gesture restores exactly the original grass"),Restored.Points==First.Points &&
+            First.Normals==Restored.Normals && First.Faces==Restored.Faces && Show->Uploads==1);
+        AddInfo(FString::Printf(TEXT("Live patch %d samples, triangles %d -> %d -> %d, %d full upload"),
+            Rect.Area(),Up.Faces.Num()/3,Flood.Num()?int(Flood[0])/3:-1,Restored.Faces.Num()/3,Show->Uploads));
+    }
     const auto* SharedCode=Show->Program.GetPlan();
     {
         const FVector Overview=Eye+FVector(0.,0.,11600.);

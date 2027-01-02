@@ -6,7 +6,13 @@
 
 The game thread gives `DreamLandCover::IProvider::Create` a terrain actor with a registered root and a shared immutable `FSurvey`. Vertices are row-major. Supply the terrain-local XY of the first vertex, a uniform 50–1000 cm step, ground and water levels in local centimetres, and normalized habitat masks. Two triangles meet along the U + V = 1 diagonal of each cell. The dense cover vetoes water, steep slopes, zero grass and cleared samples. Mown patches keep short stubble.
 
-Pass the active perspective viewport or player camera location in world centimetres to `IDisplay::Update`. The display reuses its terrain buffer across small motions and only uploads a new window when necessary. Swapping to an edited terrain uses a new survey. Release the previous handle on the game thread after the new display succeeds. Discard the handle before unregistering the actor.
+Pass the active perspective viewport or player camera location in world centimetres to `IDisplay::Update`. The display reuses its terrain buffer across small motions and only uploads a new window when necessary. Release the display handle on the game thread before unregistering the actor.
+
+### Interactive edits
+
+With the `DreamLand.Cover.2` provider, call `IDisplay::Sculpt` with a rectangle in survey coordinates and a sample reader. The display reads only the intersection with its resident crop and never retains the reader. Replacing the rectangle also repairs the previous footprint. An empty rectangle restores the original ground. The next `Update` grows the blades against the new triangles. Flooded roots disappear and the density of untouched ground stays unchanged.
+
+Use `Rebind` to swap in a new immutable survey with the same dimensions, origin and spacing. When both surveys have packed samples the display compares the resident rows and updates changed data in a single span. If the geometry of the lattice changes, create a new display and release the old handle after a successful first update.
 
 Use `FSurvey::Seed` for plant variation and `StoneSeed` for loose stones. Set `FSettings::Density` to zero to keep stones alone, or disable `bStones` independently. `bFlowers` controls blossoms and seed heads, while `bFerns` controls ferns, broadleaf rosettes and wild herbs. A new view high above the land checks the cropped elevation range before loading the material or the GPU pipeline.
 

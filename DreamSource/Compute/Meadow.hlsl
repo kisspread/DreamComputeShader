@@ -183,7 +183,11 @@ MeadowSite Candidate(uint k)
     float clump = MeadowValue(terrainXY*.47+family);
     float tuft = MeadowValue(terrainXY*1.63+family.yx+clump*.38);
     float flow = .67*clump+.33*tuft;
-    float dry = saturate(.58*MeadowGold(terrainXY)+.5*(1.-wet)+.18*(Dice(seed,3)-.5)-.17*cover+.12*(flow-.5));
+    // Independent bands for small tussocks, worn gaps and longer grass on
+    // the sheltered side of a knoll. All anchored to soil, never the eye.
+    float hollow = MeadowValue(terrainXY*float2(.124,.206)+float2(7.1,29.8)+family*.93);
+    float patchwork = smoothstep(.18,.78,.48*flow+.32*hollow+.2*tuft);
+    float dry = saturate(.58*MeadowGold(terrainXY)+.5*(1.-wet)+.18*(Dice(seed,3)-.5)-.24*cover+.18*(flow-.5)+.21*(.5-hollow)-.064);
     float fade = 1.-smoothstep(reach*(.67+.095*Dice(seed,4)),reach,distCm);
     uint kind = 0u, parts = 1u;
     uint species = 0u;
@@ -212,7 +216,8 @@ MeadowSite Candidate(uint k)
         dry=lerp(dry,.75+.17*Dice(seed,16),.9*winter);
         float candidate = saturate(accept*density);
         if (threshold>=candidate) return item;
-        float h = (.68+.63*Dice(seed,7))*(.64+.44*grass)*(.82+.48*flow);
+        float h = (.71+.54*Dice(seed,7))*(.64+.44*grass)*(.52+.85*patchwork);
+        h*=lerp(1.,.75,cover)*lerp(.89,1.08,wet);
         height = h*(26.+11.8*wet)*style.x*(1.-.82*mown)*(1.-.48*style.z-.12*winter);
         if (height<2.4) return item;
         if (layer==2u)
@@ -377,6 +382,10 @@ void MeadowGrass(MeadowSite site, uint2 base)
     float widen=smoothstep(590.,1510.,range);
     float bend=1.-smoothstep(640.,1000.,range);
     float3 up=NormalAt(site.Bed.xy);
+    float2 soilXY=(centre.xy+float2(asint(Setup[4].xy)))*.01;
+    float lean=MeadowValue(soilXY*.59+float2(12.53,7.19));
+    float2 downhill=up.xy;
+    float2 sweep=VectorAt(1.74+1.83*lean)*(.14+.18*lean)+.18*downhill;
     [loop] for(uint n=0;n<site.Spec.z;n++)
     {
         uint key=Scramble(seed+n*0x5021b467u);
@@ -397,12 +406,13 @@ void MeadowGrass(MeadowSite site, uint2 base)
         float height=site.Place.w*(.61+.67*Dice(key,4))*(.59+.41*edge);
         float width=lerp(.51,1.15,Dice(key,5)) * lerp(.91,1.72,widen);
         width*=max(.026,edge)*clamp(height*.091,.41,1.);
-        float2 bow=dir*(.09+.58*Dice(key,6));
+        float2 bow=dir*(.12+.59*Dice(key,6))+sweep*(.94-.38*Dice(key,7));
+        normal=normalize(normal+float3(sweep*.68,0.));
         float3 tip=root+height*float3(bow,1.);
         float tint=Dye(site.Spec.w!=0u?9u:0u,site.Bed.z+.27*(Dice(key,7)-.5));
         if(site.Spec.y==Fine)
         {
-            float3 middle=root+height*float3(bow*(.50-.29*bend),.5+.03*bend);
+            float3 middle=root+height*float3(bow*(.50-.34*bend),.5+.107*bend);
             Ribbon(base,root,middle,tip,side,width,normal,tint,bend);
         }
         else Taper(base,root-side*width,root+side*width,tip,normal,tint,0.,1.);

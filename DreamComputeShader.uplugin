@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 10000,
-  "VersionName": "1.0.0",
+  "Version": 10001,
+  "VersionName": "1.0.1",
   "FriendlyName": "Dream Compute Shader",
   "Description": "Stateful GPU simulation and scene output from .dcomp sources, with a pipeline inspector and Dream MCP support.",
   "Category": "DreamPlugin",
